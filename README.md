@@ -21,6 +21,12 @@
   <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
   [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
 
+## Capture service (practice): foundation only
+
+This repository holds the generated NestJS foundation for the Capture service practice (Member 2). What exists: the Nest starter app (`AppController`, `AppService`), which returns `Hello World!` on `GET /` at port 3000, plus the build, unit test, e2e test and lint setup. Setup results are recorded in [docs/SETUP_EVIDENCE.md](docs/SETUP_EVIDENCE.md).
+
+Business logic, database, schema, DTOs, service contracts and further endpoints are intentionally not implemented. They wait until the team agrees on the common foundation.
+
 ## Description
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
