@@ -1,0 +1,120 @@
+# Local infrastructure (Capture service, practice)
+
+## Purpose
+
+A local PostgreSQL database with idempotent provisioning, Drizzle migrations, config validation, Swagger and health endpoints, so the Capture service can run and be tested on one machine. This is a **foundation slice**. No business schema, endpoints, auth or events exist.
+
+**Object storage is NOT part of this slice.** MinIO stopped publishing its official community Docker images, and the storage choice is an open team decision. No fork or third-party image is used. **No storage client package is installed yet.** The `minio` npm package was removed again because it brought 3 high production audit findings (`decode-uri-component`, `query-string`, `stream-json`) and the only fix npm offered was a breaking downgrade. The app keeps only a small storage port and a "disabled" health check (see "Object storage (not part of this slice)").
+
+## Prerequisites
+
+- Node.js 26.15.0 and npm 11.21.3
+- Docker Desktop (the daemon must be running: `docker info` must succeed)
+
+## Ports
+
+| Port | What | Bound to |
+| --- | --- | --- |
+| 3001 | Capture service (Nest app) | localhost |
+| 15433 | PostgreSQL 17.6 (container port 5432) | 127.0.0.1 only |
+| 9000, 9001 | Reserved for object storage (not started) | not in use |
+
+## First-time setup
+
+```bash
+npm ci
+npm run env:init          # creates .env and docker/.env with random secrets; never overwrites; prints no values
+npm run infra:up          # starts postgres and waits until healthy
+npm run infra:provision   # roles and databases (safe to repeat)
+npm run db:migrate        # capture_db
+npm run db:migrate:test   # capture_test_db
+```
+
+`env:init` refuses to run if only one of the two env files exists, because the passwords must match in both. Delete the incomplete set yourself and run it again. Never commit real env files.
+
+## Start and stop
+
+```bash
+npm run infra:up          # start database
+npm run start:dev         # start the app (needs the database for /health/ready)
+npm run infra:stop        # stop containers (data is kept)
+```
+
+## Provisioning, migrations, tests
+
+| Task | Command |
+| --- | --- |
+| Provision roles/databases (idempotent) | `npm run infra:provision` |
+| Generate a migration after a schema change | `npm run db:generate` (never edit generated files by hand) |
+| Apply migrations | `npm run db:migrate`, `npm run db:migrate:test` |
+| Unit tests (no Docker) | `npm test` |
+| e2e (no Docker) | `npm run test:e2e` |
+| Integration tests (need database, `capture_test_db` only) | `npm run test:integration` |
+
+Integration tests run only when `RUN_INTEGRATION_TESTS=true`; the npm script sets it. `npm test` never runs them. They abort if the connected database is not `capture_test_db`.
+
+## URLs
+
+- Liveness: `GET http://localhost:3001/api/v1/health/live` returns 200 `{"status":"ok"}` and checks nothing else.
+- Readiness: `GET http://localhost:3001/api/v1/health/ready` returns 200 or 503 with per-dependency status only (`database`: ok/down, `storage`: ok/down/disabled). `storage` is `disabled` while `STORAGE_ENABLED=false` and does not fail readiness. Each check has a 2 s timeout. No hostnames, connection strings or driver errors are returned.
+- Swagger: `http://localhost:3001/api/docs` (outside the `api/v1` prefix)
+- Starter route: `GET http://localhost:3001/api/v1` returns `Hello World!`
+
+## Roles and privileges
+
+| Role | Purpose | Privileges |
+| --- | --- | --- |
+| `capture_admin` (bootstrap, Postgres superuser) | Created by the Postgres image; used only by the provisioning step | Superuser. Never used by the app. |
+| `capture_migrator` | Runs migrations (`drizzle-kit`) | Owns `capture_db`, `capture_test_db` and their `public` schema (DDL). No superuser, CREATEDB or CREATEROLE. |
+| `capture_runtime` | The running app | CONNECT; USAGE on schema `public`; SELECT/INSERT/UPDATE/DELETE on tables and USAGE/SELECT on sequences, including future tables via `ALTER DEFAULT PRIVILEGES FOR ROLE capture_migrator`. No DDL, no superuser, no CREATEDB/CREATEROLE. |
+
+CONNECT is revoked from PUBLIC on both databases, and CREATE on schema `public` is revoked from PUBLIC. The integration tests prove `capture_runtime` cannot create, drop or alter tables.
+
+## Environment files
+
+| File | Purpose | Tracked |
+| --- | --- | --- |
+| `.env.example`, `docker/.env.example` | Placeholders (`CHANGE_ME_*`) | yes |
+| `.env`, `docker/.env` | Real local secrets | **no** (ignored) |
+
+Always pass the compose env file explicitly: `docker compose --env-file docker/.env ...` (the npm `infra:*` scripts do this). `PORT` is required by validation (no default, to avoid silently falling back to the starter's 3000).
+
+## Object storage (not part of this slice)
+
+The app has generic `STORAGE_*` settings and a storage port (`BucketReader`), controlled by `STORAGE_ENABLED` (default `false`). While disabled, nothing connects, storage variables are not validated, and `/health/ready` reports `storage: "disabled"`. There is **no storage client library and no concrete adapter**. If `STORAGE_ENABLED=true` is set, the app fails fast at startup with a message naming `STORAGE_ENABLED` (no values), because there is nothing to enable yet.
+
+To enable it later:
+
+1. The team decides the storage service and adds it as a compose service (pinned, official, private, ports bound to 127.0.0.1). The concrete adapter (and its client package, after an audit check) is added together with that decision.
+2. Create the bucket `capture-evidence` (private, no anonymous access).
+3. Create a Capture-specific user whose policy is limited to that bucket: `s3:ListBucket` (and `s3:GetBucketLocation` if needed) on the bucket, and object get/put/delete on `capture-evidence/*` only. The app and tests use only this user, never root credentials.
+4. Set the `STORAGE_*` variables and `STORAGE_ENABLED=true`. Then add integration tests for the bucket check and an object put/get/delete round trip (none exist yet).
+
+## Resetting safely
+
+- To stop: `npm run infra:stop` or `docker compose --env-file docker/.env stop`.
+- To remove containers but keep data: `docker compose --env-file docker/.env down` (without `-v`).
+- To re-apply passwords or privileges: re-run `npm run infra:provision` (idempotent).
+- To clear test data only: delete the rows you created; the integration tests clean up after themselves.
+
+> **WARNING: NEVER run `docker compose down -v`, `docker compose down --volumes`, `docker volume rm`, `docker volume prune` or `docker system prune`.** They delete the named data volume and all database data permanently. If you truly need an empty database, ask the team first; there is no undo.
+
+## Troubleshooting
+
+| Symptom | Likely cause and fix |
+| --- | --- |
+| `docker info` fails | Docker Desktop is not running. Start it. |
+| `port is already allocated` on 15433 | Another process uses it. Stop that process; do not change the port without updating both env files. |
+| App exits with `Invalid environment configuration ... PORT` | The named variable is missing or invalid. Compare with `.env.example`. Values are never printed. |
+| `/health/ready` returns 503 with `database: down` | The database container is stopped or unhealthy, or the runtime password in `.env` differs from `docker/.env`. Run `npm run infra:up` and `npm run infra:provision`. |
+| Password changed in `docker/.env` but login fails | Run `npm run infra:provision`; it re-applies passwords each run. Keep `.env` in sync. |
+| `env:init` says only one file exists | Remove the incomplete set yourself and re-run so the passwords match in both files. |
+| Warnings about install scripts (`@parcel/watcher`, `@scarf/scarf`, `esbuild`) | Nothing is approved. drizzle-kit and the app work without them. |
+
+## Fixture and not final
+
+- Table `fixture_healthcheck` and its migration are **fixtures** to prove the setup. Remove or replace them when the real schema is approved.
+- The `drizzle/` migration files, role names, database names and ports are practice choices pending team agreement.
+- The shared error envelope and the token contract are **not part of this slice**. Nest's default error responses are used.
+- The health endpoints are unauthenticated because no auth exists yet.
+- The generated `GET /api/v1` Hello World route remains from the starter.
