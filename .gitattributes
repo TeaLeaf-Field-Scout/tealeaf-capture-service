@@ -1,1 +1,5 @@
 * text=auto eol=lf
+# Files executed inside containers must always keep LF endings.
+*.sh text eol=lf
+*.sql text eol=lf
+*.mjs text eol=lf

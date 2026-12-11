@@ -1,0 +1,50 @@
+# Local infrastructure for the Capture service (practice).
+# Postgres only. Object storage is NOT part of this slice (see docs/LOCAL_INFRASTRUCTURE.md).
+#
+# Always pass the compose env file explicitly so the app's own .env is never used by accident:
+#   docker compose --env-file docker/.env up -d
+# Never run `docker compose down -v` (it deletes the data volume).
+
+name: tealeaf-capture
+
+services:
+  postgres:
+    image: postgres:17.6
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in docker/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}
+      POSTGRES_DB: postgres
+    ports:
+      - '127.0.0.1:15433:5432'
+    volumes:
+      - capture_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d postgres']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  # One-shot and re-runnable: creates roles and databases only if missing,
+  # re-applies passwords and privileges every run.
+  #   docker compose --env-file docker/.env run --rm db-provision
+  db-provision:
+    image: postgres:17.6
+    restart: 'no'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: '5432'
+      PGUSER: ${POSTGRES_USER:?set POSTGRES_USER in docker/.env}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}
+      CAPTURE_MIGRATOR_PASSWORD: ${CAPTURE_MIGRATOR_PASSWORD:?set CAPTURE_MIGRATOR_PASSWORD in docker/.env}
+      CAPTURE_RUNTIME_PASSWORD: ${CAPTURE_RUNTIME_PASSWORD:?set CAPTURE_RUNTIME_PASSWORD in docker/.env}
+    volumes:
+      - ./docker/provision:/provision:ro
+    entrypoint: ['psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', 'postgres', '-f', '/provision/provision.sql']
+
+volumes:
+  capture_postgres_data:

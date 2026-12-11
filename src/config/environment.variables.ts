@@ -1,0 +1,98 @@
+import { plainToInstance, Transform } from 'class-transformer';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsString,
+  Matches,
+  Max,
+  Min,
+  ValidateIf,
+  validateSync,
+} from 'class-validator';
+
+const toInt = ({ value }: { value: unknown }): unknown =>
+  typeof value === 'string' && /^\d+$/.test(value.trim())
+    ? Number(value.trim())
+    : value;
+
+const toBoolean = ({ value }: { value: unknown }): unknown =>
+  value === 'true' ? true : value === 'false' ? false : value;
+
+const isStorageEnabled = (env: EnvironmentVariables): boolean =>
+  env.STORAGE_ENABLED === true;
+
+/**
+ * Environment contract of the Capture service.
+ * Object storage settings are validated only when STORAGE_ENABLED=true.
+ */
+export class EnvironmentVariables {
+  @IsIn(['development', 'test', 'production'])
+  NODE_ENV: string;
+
+  @Transform(toInt)
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  PORT: number;
+
+  // Runtime role connection string (DML only). The migrator URL is used by drizzle-kit only.
+  @Matches(/^postgres(ql)?:\/\/\S+$/)
+  DATABASE_URL: string;
+
+  @Transform(toBoolean)
+  @IsBoolean()
+  STORAGE_ENABLED: boolean = false;
+
+  @ValidateIf(isStorageEnabled)
+  @IsString()
+  @IsNotEmpty()
+  STORAGE_ENDPOINT: string;
+
+  @ValidateIf(isStorageEnabled)
+  @Transform(toInt)
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  STORAGE_PORT: number;
+
+  @ValidateIf(isStorageEnabled)
+  @Transform(toBoolean)
+  @IsBoolean()
+  STORAGE_USE_SSL: boolean;
+
+  @ValidateIf(isStorageEnabled)
+  @IsString()
+  @IsNotEmpty()
+  STORAGE_ACCESS_KEY: string;
+
+  @ValidateIf(isStorageEnabled)
+  @IsString()
+  @IsNotEmpty()
+  STORAGE_SECRET_KEY: string;
+
+  @ValidateIf(isStorageEnabled)
+  @IsString()
+  @IsNotEmpty()
+  STORAGE_BUCKET: string;
+}
+
+/**
+ * Fails fast at startup. The error names the invalid variables but never their values.
+ */
+export function validateEnvironment(
+  config: Record<string, unknown>,
+): EnvironmentVariables {
+  const instance = plainToInstance(EnvironmentVariables, config, {
+    exposeDefaultValues: true,
+  });
+  const errors = validateSync(instance);
+  if (errors.length > 0) {
+    const names = errors.map((error) => error.property).join(', ');
+    throw new Error(
+      `Invalid environment configuration. Missing or invalid variables (values are not shown): ${names}`,
+    );
+  }
+  return instance;
+}
