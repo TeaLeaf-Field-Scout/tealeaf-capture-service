@@ -5,12 +5,8 @@ import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
 import { correlationIdMiddleware } from './../src/common/correlation-id/correlation-id.middleware';
 
-// Hermetic e2e: placeholder, credential-free values so no real env file or database is needed.
-// The pg Pool connects lazily, so nothing tries to reach a database in this test.
-process.env.NODE_ENV ??= 'test';
-process.env.PORT ??= '3001';
-process.env.DATABASE_URL ??= 'postgresql://capture_runtime@127.0.0.1:1/unused';
-process.env.STORAGE_ENABLED = 'false';
+// Hermetic e2e: the dummy environment is set by test/e2e-setup-env.ts (jest setupFiles),
+// before this file's imports run. No real env file or database is needed.
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
