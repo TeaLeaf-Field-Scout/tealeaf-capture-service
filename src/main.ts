@@ -3,11 +3,14 @@ import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { correlationIdMiddleware } from './common/correlation-id/correlation-id.middleware';
 import type { EnvironmentVariables } from './config/environment.variables';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
+  // First in the chain, so every response (including 404 and validation errors) carries the id.
+  app.use(correlationIdMiddleware);
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(
     new ValidationPipe({

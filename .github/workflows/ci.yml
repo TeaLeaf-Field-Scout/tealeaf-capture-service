@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # --ignore-scripts: dependency install scripts are never run in CI.
+      - name: Install
+        run: npm ci --ignore-scripts
+
+      - name: Build
+        run: npm run build
+
+      # Report only: the lint script has no --fix.
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test
+
+      # The e2e test is hermetic (placeholder env values, lazy database pool): no database needed.
+      - name: e2e tests
+        run: npm run test:e2e
+
+      - name: Audit (production dependencies)
+        run: npm audit --omit=dev
+
+      # Integration tests (npm run test:integration) need PostgreSQL and are not run in CI yet.
+      # Follow-up: add a postgres service container, provisioning and migrations, then run them.
