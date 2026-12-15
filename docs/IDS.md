@@ -12,7 +12,7 @@ Code: `src/common/ids/` (import from `src/common/ids`). Pure functions and types
 - **Business ID format `PREFIX-NNNNNN`** and the **6-digit width**.
   Change `BUSINESS_ID_SEQUENCE_WIDTH` in `business-id.ts`. The separator and the format live in `formatBusinessId` and `parseBusinessId` in the same file.
 - **The prefix list.** Edit `ID_PREFIXES` in `id-prefixes.ts`.
-- **Who owns DIV, EST and DIS** (Identity is proposed). Capture only owns OBS, OBSR and IMG. Edit `CAPTURE_OWNED_PREFIXES` in `id-prefixes.ts` if that changes.
+- **Who owns DIV, EST and DIS** (Identity is proposed). Capture only owns OBS, OBSR and IMG. Edit `CAPTURE_OWNED_PREFIXES` in `id-prefixes.ts` if that changes. `DEV`, `SYM` and `DIAG` are foreign too. Foreign ids are opaque (`isSafeForeignId`); see `FOUNDATION_NOTES.md`.
 
 ## What is in the module
 
