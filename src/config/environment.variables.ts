@@ -11,6 +11,12 @@ import {
   ValidateIf,
   validateSync,
 } from 'class-validator';
+import {
+  DEFAULT_PHOTO_MAX_PER_OBSERVATION,
+  DEFAULT_PHOTO_MIN_PER_OBSERVATION,
+  PHOTO_LIMIT_SANITY_CAP,
+  photoLimitProblems,
+} from './photo-limits';
 
 const toInt = ({ value }: { value: unknown }): unknown =>
   typeof value === 'string' && /^\d+$/.test(value.trim())
@@ -44,6 +50,19 @@ export class EnvironmentVariables {
   @Transform(toBoolean)
   @IsBoolean()
   STORAGE_ENABLED: boolean = false;
+
+  // Photo limits per observation. Proposal, not approved; photo size and EXIF are still open.
+  @Transform(toInt)
+  @IsInt()
+  @Min(1)
+  @Max(PHOTO_LIMIT_SANITY_CAP)
+  PHOTO_MIN_PER_OBSERVATION: number = DEFAULT_PHOTO_MIN_PER_OBSERVATION;
+
+  @Transform(toInt)
+  @IsInt()
+  @Min(1)
+  @Max(PHOTO_LIMIT_SANITY_CAP)
+  PHOTO_MAX_PER_OBSERVATION: number = DEFAULT_PHOTO_MAX_PER_OBSERVATION;
 
   @ValidateIf(isStorageEnabled)
   @IsString()
@@ -93,6 +112,13 @@ export function validateEnvironment(
     throw new Error(
       `Invalid environment configuration. Missing or invalid variables (values are not shown): ${names}`,
     );
+  }
+  const crossField = photoLimitProblems(
+    instance.PHOTO_MIN_PER_OBSERVATION,
+    instance.PHOTO_MAX_PER_OBSERVATION,
+  );
+  if (crossField) {
+    throw new Error(`Invalid environment configuration. ${crossField}`);
   }
   return instance;
 }

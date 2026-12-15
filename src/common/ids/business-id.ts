@@ -1,4 +1,8 @@
-import { type IdPrefix, isIdPrefix } from './id-prefixes';
+import {
+  type CaptureOwnedPrefix,
+  isCaptureOwnedPrefix,
+  isForeignPrefix,
+} from './id-prefixes';
 
 /**
  * PROPOSAL pending team: business ID format is PREFIX-NNNNNN.
@@ -7,13 +11,20 @@ import { type IdPrefix, isIdPrefix } from './id-prefixes';
 export const BUSINESS_ID_SEQUENCE_WIDTH = 6;
 
 /**
+ * Only Capture-owned prefixes (OBS, OBSR, IMG) can be formatted or parsed here. Foreign ids
+ * (USR, DEV, SYM, DIAG, ...) are opaque: use isSafeForeignId from foreign-id.ts.
+ *
  * Clients treat business IDs as OPAQUE strings. Parsing is for the owner
  * service only. Do not parse IDs on the phone or in other services.
  */
-export type ParsedBusinessId = { prefix: IdPrefix; sequence: number };
+export type ParsedBusinessId = { prefix: CaptureOwnedPrefix; sequence: number };
 
 export type BusinessIdParseFailure =
-  'not_a_string' | 'bad_format' | 'unknown_prefix' | 'bad_sequence';
+  | 'not_a_string'
+  | 'bad_format'
+  | 'unknown_prefix'
+  | 'foreign_prefix'
+  | 'bad_sequence';
 
 export type BusinessIdParseResult =
   | ({ ok: true } & ParsedBusinessId)
@@ -24,9 +35,12 @@ export function isValidSequence(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
-export function formatBusinessId(prefix: IdPrefix, sequence: number): string {
-  if (!isIdPrefix(prefix)) {
-    throw new RangeError(`Unknown ID prefix: ${String(prefix)}`);
+export function formatBusinessId(
+  prefix: CaptureOwnedPrefix,
+  sequence: number,
+): string {
+  if (!isCaptureOwnedPrefix(prefix)) {
+    throw new RangeError(`Not a Capture-owned ID prefix: ${String(prefix)}`);
   }
   if (!isValidSequence(sequence)) {
     throw new RangeError('Sequence must be a positive safe integer');
@@ -42,7 +56,10 @@ export function parseBusinessId(value: unknown): BusinessIdParseResult {
   const match = BUSINESS_ID_PATTERN.exec(value);
   if (!match) return { ok: false, reason: 'bad_format' };
   const [, prefix, digits] = match;
-  if (!isIdPrefix(prefix)) return { ok: false, reason: 'unknown_prefix' };
+  if (isForeignPrefix(prefix)) return { ok: false, reason: 'foreign_prefix' };
+  if (!isCaptureOwnedPrefix(prefix)) {
+    return { ok: false, reason: 'unknown_prefix' };
+  }
   const sequence = Number(digits);
   if (
     !isValidSequence(sequence) ||
@@ -55,7 +72,10 @@ export function parseBusinessId(value: unknown): BusinessIdParseResult {
 }
 
 /** True if value is a valid business ID, optionally of one given prefix. */
-export function isBusinessId(value: unknown, prefix?: IdPrefix): boolean {
+export function isBusinessId(
+  value: unknown,
+  prefix?: CaptureOwnedPrefix,
+): boolean {
   const parsed = parseBusinessId(value);
   return parsed.ok && (prefix === undefined || parsed.prefix === prefix);
 }

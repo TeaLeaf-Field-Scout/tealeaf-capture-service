@@ -1,6 +1,9 @@
 import type { ConfigService } from '@nestjs/config';
 import type { EnvironmentVariables } from '../../config/environment.variables';
-import { createStorageClient } from './storage.module';
+import { MODULE_METADATA } from '@nestjs/common/constants';
+import { StorageModule, createStorageClient } from './storage.module';
+import { STORAGE_CLIENT } from './storage.constants';
+import { STORAGE_PORT } from './storage.port';
 
 const configWith = (enabled: boolean) =>
   ({
@@ -31,5 +34,27 @@ describe('createStorageClient', () => {
         'secret-value-should-not-appear',
       );
     }
+  });
+});
+
+describe('storage fail-fast', () => {
+  it('names the missing adapter in the startup error', () => {
+    expect(() => createStorageClient(configWith(true))).toThrow(
+      /STORAGE_ENABLED is true but no storage adapter/,
+    );
+  });
+
+  it('starts normally by default (STORAGE_ENABLED=false)', () => {
+    expect(() => createStorageClient(configWith(false))).not.toThrow();
+  });
+
+  it('registers no implementation of the storage port', () => {
+    const providers = Reflect.getMetadata(
+      MODULE_METADATA.PROVIDERS,
+      StorageModule,
+    ) as { provide: symbol }[];
+    const tokens = providers.map((p) => p.provide);
+    expect(tokens).toContain(STORAGE_CLIENT);
+    expect(tokens).not.toContain(STORAGE_PORT);
   });
 });

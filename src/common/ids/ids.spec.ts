@@ -1,13 +1,17 @@
 import {
   BUSINESS_ID_SEQUENCE_WIDTH,
   CAPTURE_OWNED_PREFIXES,
+  FOREIGN_ID_MAX_LENGTH,
   ID_PREFIXES,
   IDEMPOTENCY_RETENTION_DAYS,
   canonicalJson,
   decideIdempotency,
   formatBusinessId,
   isBusinessId,
+  isCaptureOwnedPrefix,
+  isForeignPrefix,
   isIdPrefix,
+  isSafeForeignId,
   isLocalId,
   newInternalId,
   obsrId,
@@ -18,30 +22,86 @@ import {
 } from './index';
 
 describe('prefixes', () => {
-  it('lists all twelve prefixes', () => {
+  it('lists owned prefixes first, then foreign ones (15 in total)', () => {
     expect([...ID_PREFIXES]).toEqual([
-      'ASG',
       'OBS',
-      'REV',
       'OBSR',
+      'IMG',
+      'ASG',
+      'REV',
       'COR',
       'REF',
       'CASE',
-      'IMG',
       'DIV',
       'EST',
       'USR',
       'DIS',
+      'DEV',
+      'SYM',
+      'DIAG',
     ]);
   });
-  it('Capture owns OBS, OBSR, IMG', () => {
+  it('Capture owns only OBS, OBSR, IMG', () => {
     expect([...CAPTURE_OWNED_PREFIXES]).toEqual(['OBS', 'OBSR', 'IMG']);
+  });
+  it('DEV, SYM and DIAG are foreign, never owned', () => {
+    for (const prefix of ['DEV', 'SYM', 'DIAG']) {
+      expect(isForeignPrefix(prefix)).toBe(true);
+      expect(isCaptureOwnedPrefix(prefix)).toBe(false);
+      expect(isIdPrefix(prefix)).toBe(true);
+    }
+  });
+  it('owned and foreign sets do not overlap', () => {
+    for (const prefix of CAPTURE_OWNED_PREFIXES) {
+      expect(isForeignPrefix(prefix)).toBe(false);
+    }
+    expect(new Set(ID_PREFIXES).size).toBe(ID_PREFIXES.length);
   });
   it('isIdPrefix', () => {
     expect(isIdPrefix('OBS')).toBe(true);
     expect(isIdPrefix('obs')).toBe(false);
     expect(isIdPrefix('XYZ')).toBe(false);
     expect(isIdPrefix(5)).toBe(false);
+  });
+});
+
+describe('foreign ids are opaque', () => {
+  it.each([
+    'DEV-000001',
+    'usr-abc',
+    'SYM-12',
+    'DIAG-3-rev2',
+    'a',
+    'A'.repeat(64),
+  ])('accepts %p', (value) => {
+    expect(isSafeForeignId(value)).toBe(true);
+  });
+  it.each([
+    '',
+    'A'.repeat(65),
+    'DEV 1',
+    ' DEV-1',
+    'DEV-1\n',
+    'DEV/1',
+    'DEV\\1',
+    '../x',
+    'DEV_1',
+    'DEV.1',
+    'DEV\u00e9-1',
+    '\uff24\uff25\uff36-1',
+    '\u{1F600}',
+  ])('rejects %p', (value) => {
+    expect(isSafeForeignId(value)).toBe(false);
+  });
+  it('rejects non-strings', () => {
+    expect(isSafeForeignId(undefined)).toBe(false);
+    expect(isSafeForeignId(null)).toBe(false);
+    expect(isSafeForeignId(12)).toBe(false);
+    expect(isSafeForeignId({})).toBe(false);
+  });
+  it('does not enforce prefix, width or revision pattern', () => {
+    expect(isSafeForeignId('anything-at-all-123')).toBe(true);
+    expect(FOREIGN_ID_MAX_LENGTH).toBe(64);
   });
 });
 
@@ -67,6 +127,12 @@ describe('formatBusinessId', () => {
     expect(() => formatBusinessId('OBS', '5' as unknown as number)).toThrow();
     expect(() => formatBusinessId('NOPE' as never, 1)).toThrow(RangeError);
   });
+  it.each(['DEV', 'SYM', 'DIAG', 'USR', 'REV'])(
+    'cannot generate the foreign prefix %s',
+    (prefix) => {
+      expect(() => formatBusinessId(prefix as never, 1)).toThrow(RangeError);
+    },
+  );
 });
 
 describe('parseBusinessId', () => {
@@ -93,6 +159,9 @@ describe('parseBusinessId', () => {
     ['OBS--1', 'bad_format'],
     ['OBS-1.5', 'bad_format'],
     ['XYZ-000123', 'unknown_prefix'],
+    ['DEV-000123', 'foreign_prefix'],
+    ['SYM-000123', 'foreign_prefix'],
+    ['DIAG-000123', 'foreign_prefix'],
     ['OBS-000000', 'bad_sequence'],
     ['OBS-0001', 'bad_sequence'],
     ['OBS-0000001', 'bad_sequence'],
