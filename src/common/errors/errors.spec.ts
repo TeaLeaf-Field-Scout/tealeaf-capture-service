@@ -162,3 +162,50 @@ describe('CaptureExceptionFilter', () => {
     });
   });
 });
+
+describe('buildErrorBody detail keys for submissions', () => {
+  const build = (details: object) =>
+    buildErrorBody('submission_generation_stale', 'corr-0001', details).details;
+  const uuid = '3f2504e0-4f89-4d3a-9a0c-0305e82c3301';
+
+  it('keeps every safe value', () => {
+    const details = {
+      currentGeneration: 0,
+      currentSubmissionVersion: 3,
+      estateId: 'EST_000-2',
+      divisionId: 'D'.repeat(64),
+      clientImageId: uuid,
+    };
+    expect(build(details)).toStrictEqual(details);
+  });
+
+  it.each(['evidence_pending', 'quarantined', 'expired', 'finalized'])(
+    'keeps the state %s',
+    (state) => {
+      expect(build({ state })).toStrictEqual({ state });
+    },
+  );
+
+  it.each<[string, unknown]>([
+    ['currentGeneration', -1],
+    ['currentGeneration', 1.5],
+    ['currentGeneration', '2'],
+    ['currentSubmissionVersion', NaN],
+    ['currentSubmissionVersion', Infinity],
+    ['state', 'deleted'],
+    ['state', 'EXPIRED'],
+    ['state', 1],
+    ['estateId', ''],
+    ['estateId', 'a b'],
+    ['estateId', 'E'.repeat(65)],
+    ['divisionId', "x';--"],
+    ['divisionId', { id: 'x' }],
+    ['clientImageId', 'IMG-000001'],
+    ['clientImageId', uuid.toUpperCase()],
+    ['reason', 'internal'],
+    ['generation', 2],
+    ['stack', 'at x'],
+  ])('drops %s = %p', (key, value) => {
+    expect(build({ [key]: value })).toBeUndefined();
+  });
+});
