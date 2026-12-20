@@ -29,16 +29,12 @@ Clients treat business IDs as opaque. Parsing is for the owner service only.
 
 ## Idempotency (pure helpers)
 
-- Key validation and request fingerprints are in `src/common/identifiers/`, not in this module.
-  - `validateIdempotencyKey`: lowercase UUID, version 4 or 7. Returns a typed result.
-  - `computeRequestFingerprint`: sha256 hex of canonical JSON of method, route template, path parameters and body (keys sorted, so key order does not matter).
-- `decideIdempotency(existingRecord, fingerprint)` returns one of:
-  - `execute`: no record yet.
-  - `replay`: same key, same payload, already completed.
-  - `reject_key_reused`: same key, different payload (422, `idempotency_key_reused`).
-  - `reject_in_progress`: same key, same payload, still running (409, `request_in_progress`).
+Key validation and request fingerprints are in `src/common/identifiers/`, not in this module.
 
-It returns only the decision and the code. Building the HTTP response is done elsewhere.
+- `validateIdempotencyKey`: 16 to 128 characters from `A-Z a-z 0-9 . _ -`, compared exactly. UUIDs are valid. Returns a typed result.
+- `computeRequestFingerprint`: sha256 hex of canonical JSON of method, route template, path parameters, body and, when present, the `X-Generation` and `X-Manifest-Version` header values (keys sorted, so key order does not matter).
+
+The replay and reservation decisions exist only as an in-memory design model in `src/pending-submissions/`.
 
 ## Known limit
 

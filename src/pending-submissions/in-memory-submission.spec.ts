@@ -118,12 +118,11 @@ function inState(state: string): Context {
   return context;
 }
 
-/** "200", "201", an error code, "failed" or "undecided:reason". */
+/** "200", "201", an error code or "failed". */
 function outcome(answer: InMemoryAnswer): string {
   if (answer.kind === 'accepted') return String(answer.status);
   if (answer.kind === 'rejected') return answer.error.code;
-  if (answer.kind === 'failed') return 'failed';
-  return `undecided:${answer.reason}`;
+  return 'failed';
 }
 
 const receiptOf = (answer: InMemoryAnswer) => {
@@ -546,13 +545,6 @@ describe('rule 11: quarantine', () => {
     expect(outcome(run(operation))).toBe('submission_quarantined');
     expect(fence()).toBe(before);
   });
-
-  it('leaves replacement recovery undecided', () => {
-    const { run, fence } = inState('quarantined');
-    const before = fence();
-    expect(outcome(run(replace()))).toBe('undecided:replace_while_quarantined');
-    expect(fence()).toBe(before);
-  });
 });
 
 describe('rule 12: business rules', () => {
@@ -645,7 +637,11 @@ describe('fence survives cleanup (test 18)', () => {
     ).resolves.toMatchObject({ outcome: 'deleted' });
     expect(fence()).toBe(before);
 
-    store.rememberIdempotencyKey('synthetic-idempotency-key');
+    store.begin(
+      request(create({ clientId: '9b1d3f5a-7c9e-4b2d-8f0a-3c5e7a9b1d2f' }), {
+        idempotencyKey: '3b1f0c52-9d7a-4c1e-b6a2-5e8f1d0a7c34',
+      }),
+    );
     expect(store.cleanUpIdempotencyEntries()).toBe(1);
     expect(fence()).toBe(before);
 
@@ -673,8 +669,7 @@ describe('fence survives cleanup (test 18)', () => {
 });
 
 describe('test 42 (and 26): two initial creates for one clientId at once', () => {
-  // Idempotency keys are not an input to this model, so the "stored answer" that the same
-  // key would get is not covered here: the loser is answered as a different key.
+  // Without idempotency keys; the keyed cases are in in-memory-replay.spec.ts.
   it.each([
     ['first', 'the same pair', PAIR],
     ['second', 'the same pair', PAIR],
