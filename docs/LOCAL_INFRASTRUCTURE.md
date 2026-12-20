@@ -15,7 +15,7 @@ A local PostgreSQL database with idempotent provisioning, Drizzle migrations, co
 
 | Port | What | Bound to |
 | --- | --- | --- |
-| 3001 | Capture service (Nest app) | localhost |
+| 3002 | Capture service (Nest app) | localhost |
 | 15433 | PostgreSQL 17.6 (container port 5432) | 127.0.0.1 only |
 | 9000, 9001 | Reserved for object storage (not started) | not in use |
 
@@ -55,10 +55,10 @@ Integration tests run only when `RUN_INTEGRATION_TESTS=true`; the npm script set
 
 ## URLs
 
-- Liveness: `GET http://localhost:3001/api/v1/health/live` returns 200 `{"status":"ok"}` and checks nothing else.
-- Readiness: `GET http://localhost:3001/api/v1/health/ready` returns 200 or 503 with per-dependency status only (`database`: ok/down, `storage`: ok/down/disabled). `storage` is `disabled` while `STORAGE_ENABLED=false` and does not fail readiness. Each check has a 2 s timeout. No hostnames, connection strings or driver errors are returned.
-- Swagger: `http://localhost:3001/api/docs` (outside the `api/v1` prefix)
-- Starter route: `GET http://localhost:3001/api/v1` returns `Hello World!`
+- Liveness: `GET http://localhost:3002/api/v1/health/live` returns 200 `{"status":"ok"}` and checks nothing else.
+- Readiness: `GET http://localhost:3002/api/v1/health/ready` returns 200 or 503 with per-dependency status only (`database`: ok/down, `storage`: ok/down/disabled). `storage` is `disabled` while `STORAGE_ENABLED=false` and does not fail readiness. Each check has a 2 s timeout. No hostnames, connection strings or driver errors are returned.
+- Swagger: `http://localhost:3002/api/docs` (outside the `api/v1` prefix)
+- Starter route: `GET http://localhost:3002/api/v1` returns `Hello World!`
 
 ## Roles and privileges
 
