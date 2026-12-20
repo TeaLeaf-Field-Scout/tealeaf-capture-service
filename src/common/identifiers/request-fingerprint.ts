@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 
 /**
- * Only these four fields are hashed. Headers (Idempotency-Key, correlation id and any
- * other) are never part of the fingerprint, even if the object passed in carries them.
+ * Only the fields named here are hashed. Of the headers, only X-Generation and
+ * X-Manifest-Version count; Idempotency-Key, correlation id and any other are never part
+ * of the fingerprint, even if the object passed in carries them.
  */
 export interface FingerprintInput {
   method: string;
@@ -10,6 +11,10 @@ export interface FingerprintInput {
   routeTemplate: string;
   pathParams?: Readonly<Record<string, string>>;
   body?: unknown;
+  /** The X-Generation header, if the request has one. Not the body field. */
+  generation?: number;
+  /** The X-Manifest-Version header, if the request has one. */
+  manifestVersion?: number;
 }
 
 /**
@@ -51,7 +56,15 @@ function serialize(value: unknown): string {
 /** SHA-256 hex. An absent body differs from null and from {}. */
 export function computeRequestFingerprint(input: FingerprintInput): string {
   const { method, routeTemplate, pathParams = {}, body } = input;
-  return createHash('sha256')
-    .update(serialize({ method, routeTemplate, pathParams, body }))
-    .digest('hex');
+  const { generation, manifestVersion } = input;
+  // An absent header is left out, so it differs from every present value.
+  const hashed = {
+    method,
+    routeTemplate,
+    pathParams,
+    body,
+    generation,
+    manifestVersion,
+  };
+  return createHash('sha256').update(serialize(hashed)).digest('hex');
 }

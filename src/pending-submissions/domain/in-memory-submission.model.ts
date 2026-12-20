@@ -48,9 +48,19 @@ export interface InMemoryPendingSubmission extends InMemoryFence {
   readonly images: readonly InMemoryImageRow[];
 }
 
+/** What is kept of a quarantined photo (no file). Outlives the submission generation. */
+export interface InMemoryQuarantineRecord {
+  readonly clientImageId: string;
+  readonly sha256: string;
+  /** Epoch ms. */
+  readonly quarantinedAt: number;
+}
+
 export interface InMemoryModel {
   readonly fence?: InMemoryFence;
   readonly pending?: InMemoryPendingSubmission;
+  /** Only records still inside their retention. */
+  readonly quarantined?: readonly InMemoryQuarantineRecord[];
 }
 
 /**

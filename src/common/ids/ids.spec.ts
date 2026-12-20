@@ -4,7 +4,6 @@ import {
   FOREIGN_ID_MAX_LENGTH,
   ID_PREFIXES,
   IDEMPOTENCY_RETENTION_DAYS,
-  decideIdempotency,
   formatBusinessId,
   isBusinessId,
   isCaptureOwnedPrefix,
@@ -17,7 +16,6 @@ import {
   parseBusinessId,
   parseObsrId,
 } from './index';
-import { computeRequestFingerprint } from '../identifiers';
 
 describe('prefixes', () => {
   it('lists owned prefixes first, then foreign ones (15 in total)', () => {
@@ -258,47 +256,8 @@ describe('internal and local ids', () => {
   });
 });
 
-describe('decideIdempotency', () => {
-  const of = (a: number) =>
-    computeRequestFingerprint({
-      method: 'POST',
-      routeTemplate: '/items',
-      body: { a },
-    });
-  const fp = of(1);
-  const other = of(2);
-
-  it('retention is 14 days', () => {
+describe('idempotency retention', () => {
+  it('is 14 days', () => {
     expect(IDEMPOTENCY_RETENTION_DAYS).toBe(14);
-  });
-  it('executes when there is no record', () => {
-    expect(decideIdempotency(undefined, fp)).toEqual({ action: 'execute' });
-  });
-  it('replays same key, same payload, completed', () => {
-    expect(
-      decideIdempotency({ fingerprint: fp, status: 'completed' }, fp),
-    ).toEqual({ action: 'replay' });
-  });
-  it('rejects same key, different payload (422)', () => {
-    const expected = {
-      action: 'reject_key_reused',
-      httpStatus: 422,
-      code: 'idempotency_key_reused',
-    };
-    expect(
-      decideIdempotency({ fingerprint: fp, status: 'completed' }, other),
-    ).toEqual(expected);
-    expect(
-      decideIdempotency({ fingerprint: fp, status: 'in_progress' }, other),
-    ).toEqual(expected);
-  });
-  it('rejects an in-progress duplicate (409)', () => {
-    expect(
-      decideIdempotency({ fingerprint: fp, status: 'in_progress' }, fp),
-    ).toEqual({
-      action: 'reject_in_progress',
-      httpStatus: 409,
-      code: 'request_in_progress',
-    });
   });
 });

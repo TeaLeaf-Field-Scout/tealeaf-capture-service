@@ -4,16 +4,21 @@
  * Pure precedence engine: the first rule that applies decides. The numbers below are the
  * rules of the state design (draft 4), "Precedence of outcomes".
  *
- * Not modelled here: rule 4 (idempotency keys and stored answers) and the restart route.
+ * Rule 4 applies only when the caller passes an idempotency lookup.
  */
 import type { AuthorizationDecision } from '../../authorization/application/map-authorization-decision';
 import { CaptureHttpError } from '../../common/errors/error-body';
 import { isCanonicalUuid } from '../../common/identifiers/canonical-uuid';
 import { isSafeForeignId } from '../../common/ids/foreign-id';
 import type { PhotoLimits } from '../../config/photo-limits';
+import type {
+  InMemoryKeyLookup,
+  InMemoryVersions,
+} from './in-memory-idempotency';
 import {
   type CapturePair,
   type DeclaredImage,
+  type InMemoryFence,
   type InMemoryImageRow,
   type InMemoryModel,
   isLapsed,
@@ -36,6 +41,8 @@ interface Route {
 
 interface ManifestBody extends Route, CapturePair {
   readonly images: readonly DeclaredImage[];
+  /** The rest of the body. Only fingerprinted, the model does not store it. */
+  readonly metadata?: unknown;
 }
 
 export type InMemoryOperation =
@@ -56,6 +63,13 @@ export type InMemoryOperation =
       readonly sha256: string;
       readonly contentCheck: 'passed' | 'failed';
       readonly objectKey: string;
+      /** The declared headers. Needed with an idempotency key. */
+      readonly declared?: Omit<DeclaredImage, 'clientImageId'>;
+    })
+  /** POST restart. */
+  | (ManifestBody & {
+      readonly type: 'restart';
+      readonly expectedExpiredGeneration: number;
     })
   | (Route & {
       readonly type: 'finalize';
@@ -69,6 +83,8 @@ export interface InMemoryRequest {
   readonly caller: InMemoryCaller;
   readonly authorization: InMemoryAuthorization;
   readonly operation: InMemoryOperation;
+  /** Read by the keyed path of the store only. */
+  readonly idempotencyKey?: string;
 }
 
 export type InMemoryTransition =
@@ -90,16 +106,22 @@ export type InMemoryTransition =
   /** Changes the state AND answers 422 submission_quarantined. */
   | { readonly type: 'quarantine'; readonly clientImageId: string }
   | { readonly type: 'finalize' }
+  | { readonly type: 'restart'; readonly images: readonly DeclaredImage[] }
   | { readonly type: 'return_finalized' }
   | { readonly type: 'read' };
-
-/** Excluded from this slice. Nothing changes. */
-export type UndecidedReason = 'replace_while_quarantined';
 
 export type InMemoryVerdict =
   | { readonly kind: 'rejected'; readonly error: CaptureHttpError }
   | { readonly kind: 'allowed'; readonly transition: InMemoryTransition }
-  | { readonly kind: 'undecided'; readonly reason: UndecidedReason };
+  /** Rules 1 to 4 passed: take the reservation. */
+  | { readonly kind: 'reserve' }
+  /** The stored answer of this key is still current. */
+  | { readonly kind: 'replay' };
+
+export interface InMemoryIdempotencyStep {
+  /** Called only once rules 1 to 3 have passed. */
+  readonly lookup: () => InMemoryKeyLookup;
+}
 
 type ErrorCode = ConstructorParameters<typeof CaptureHttpError>[0];
 type ErrorDetails = ConstructorParameters<typeof CaptureHttpError>[1];
@@ -115,10 +137,6 @@ const rejectWith = (error: CaptureHttpError): InMemoryVerdict => ({
 const allow = (transition: InMemoryTransition): InMemoryVerdict => ({
   kind: 'allowed',
   transition,
-});
-const undecided = (reason: UndecidedReason): InMemoryVerdict => ({
-  kind: 'undecided',
-  reason,
 });
 
 const SHA256 = /^[0-9a-f]{64}$/i;
@@ -163,6 +181,7 @@ function isMinimallyValid(operation: InMemoryOperation): boolean {
     case 'upload':
       return isClientUuid(operation.clientImageId);
     case 'replace':
+    case 'restart':
     case 'finalize':
     case 'read':
       return true;
@@ -214,7 +233,8 @@ function shapeError(
   let valid = true;
   switch (operation.type) {
     case 'create':
-    case 'replace': {
+    case 'replace':
+    case 'restart': {
       const loose = operation as {
         generation?: unknown;
         expectedSubmissionVersion?: unknown;
@@ -224,11 +244,13 @@ function shapeError(
         isSafeForeignId(operation.divisionId) &&
         Array.isArray(operation.images) &&
         Array.from(operation.images).every(isDeclaredImage) &&
-        (operation.type === 'create'
-          ? loose.generation === undefined &&
-            loose.expectedSubmissionVersion === undefined
-          : isPositiveInteger(operation.generation) &&
-            isPositiveInteger(operation.expectedSubmissionVersion));
+        (operation.type === 'replace'
+          ? isPositiveInteger(operation.generation) &&
+            isPositiveInteger(operation.expectedSubmissionVersion)
+          : loose.generation === undefined &&
+            loose.expectedSubmissionVersion === undefined) &&
+        (operation.type !== 'restart' ||
+          isPositiveInteger(operation.expectedExpiredGeneration));
       break;
     }
     case 'upload':
@@ -288,11 +310,81 @@ function manifestRule(
   return undefined;
 }
 
+/** The bytes of a quarantined photo may not be declared again while its record is kept. */
+function heldHashRule(
+  images: readonly DeclaredImage[],
+  model: InMemoryModel,
+): InMemoryVerdict | undefined {
+  const held = new Set(model.quarantined?.map((record) => record.sha256));
+  return images.some((image) => held.has(image.sha256.toLowerCase()))
+    ? reject('submission_quarantined')
+    : undefined;
+}
+
+/**
+ * The stored-answer rule: replay only while the answer is still current, otherwise the
+ * matching answer of rules 6 to 11. Nothing is ever executed again from here.
+ */
+function replayRules(
+  operation: InMemoryOperation,
+  fence: InMemoryFence,
+  state: InMemoryFence['state'],
+  rows: readonly InMemoryImageRow[],
+  { resulting, succeeded }: { resulting: InMemoryVersions; succeeded: boolean },
+): InMemoryVerdict {
+  const { clientId } = operation;
+  const currentGeneration = fence.generation;
+  const sameGeneration = resulting.generation === currentGeneration;
+  const stale = () =>
+    reject('submission_generation_stale', { clientId, currentGeneration });
+
+  if (state === 'finalized') {
+    return operation.type === 'finalize'
+      ? { kind: 'replay' }
+      : reject('submission_already_finalized', { clientId });
+  }
+  if (state === 'expired') {
+    // A restart only continues from the generation it names, which this one has left.
+    if (operation.type === 'restart') return stale();
+    if (operation.type === 'create' && !sameGeneration) {
+      return reject('submission_generation_stale', {
+        clientId,
+        currentGeneration,
+        state,
+        restartAllowed: true,
+      });
+    }
+    return reject('submission_expired', { restartAllowed: true });
+  }
+  if (!sameGeneration) return stale();
+  if (resulting.manifestVersion !== fence.manifestVersion) {
+    return reject('manifest_changed');
+  }
+  if (resulting.submissionVersion !== fence.submissionVersion) {
+    return reject('submission_version_conflict', {
+      currentSubmissionVersion: fence.submissionVersion,
+    });
+  }
+  if (
+    succeeded &&
+    operation.type === 'upload' &&
+    rows.some(
+      (row) =>
+        row.clientImageId === operation.clientImageId &&
+        row.status === 'rejected',
+    )
+  ) {
+    return reject('submission_quarantined');
+  }
+  return { kind: 'replay' };
+}
+
 function decideRules(
   request: InMemoryRequest,
   model: InMemoryModel,
   limits: PhotoLimits,
   now: number,
+  idempotency: InMemoryIdempotencyStep | undefined,
 ): InMemoryVerdict {
   const { caller, operation, authorization } = request;
 
@@ -311,7 +403,9 @@ function decideRules(
   const { fence, pending } = model;
   // The stored pair if a record exists, otherwise the requested one.
   const requested =
-    operation.type === 'create' || operation.type === 'replace'
+    operation.type === 'create' ||
+    operation.type === 'replace' ||
+    operation.type === 'restart'
       ? operation
       : undefined;
   // A second initial create can only have been authorized for its own requested pair
@@ -337,6 +431,16 @@ function decideRules(
   const malformed = shapeError(operation);
   if (malformed) return rejectWith(malformed);
 
+  // Rule 4: idempotency key.
+  const found = idempotency?.lookup();
+  if (found?.kind === 'invalid') return reject('request_malformed');
+  if (found?.kind === 'live_reservation') return reject('request_in_progress');
+  if (found?.kind === 'fingerprint_differs') {
+    return reject('idempotency_key_reused');
+  }
+  // Rules 5 onwards are judged when the reserved work commits.
+  if (found?.kind === 'none') return { kind: 'reserve' };
+
   // Rule 5: record. Only an initial create continues without a fence.
   if (!fence) {
     if (operation.type !== 'create') return reject('not_found');
@@ -358,6 +462,10 @@ function decideRules(
   }
   const state = isLapsed(fence, now) ? 'expired' : fence.state;
   const currentGeneration = fence.generation;
+  const rows = pending?.images ?? [];
+
+  // A stored answer is decided here, before the initial-create-only rule.
+  if (found) return replayRules(operation, fence, state, rows, found);
 
   // Rule 6: finalized.
   if (state === 'finalized') {
@@ -368,6 +476,22 @@ function decideRules(
 
   // Rule 7: expired. A PUT without generation is never a restart.
   if (state === 'expired') {
+    if (operation.type === 'restart') {
+      if (operation.expectedExpiredGeneration !== currentGeneration) {
+        return reject('submission_generation_stale', {
+          clientId,
+          currentGeneration,
+        });
+      }
+      if (!samePair(fence, operation)) {
+        return reject('capture_context_immutable');
+      }
+      return (
+        manifestRule(operation.images, limits) ??
+        heldHashRule(operation.images, model) ??
+        allow({ type: 'restart', images: operation.images })
+      );
+    }
     return operation.type === 'create'
       ? reject('submission_generation_stale', {
           clientId,
@@ -381,6 +505,7 @@ function decideRules(
   // Rule 8: stale generation; an existing record is never overwritten without one.
   if (
     operation.type === 'create' ||
+    operation.type === 'restart' ||
     operation.generation !== fence.generation
   ) {
     return reject('submission_generation_stale', {
@@ -409,7 +534,6 @@ function decideRules(
     });
   }
 
-  const rows = pending?.images ?? [];
   const row =
     operation.type === 'upload'
       ? rows.find((r) => r.clientImageId === operation.clientImageId)
@@ -432,16 +556,26 @@ function decideRules(
       ) {
         return reject('capture_context_immutable');
       }
-      // The quarantine recovery table is out of scope.
-      if (state === 'quarantined') {
-        return undecided('replace_while_quarantined');
-      }
+      const invalid = manifestRule(operation.images, limits);
+      if (invalid) return invalid;
+      const changed = manifestChanged(rows, operation.images);
+      // Quarantine recovery: a changed manifest must drop the quarantined photo.
+      const keepsHeld =
+        changed &&
+        rows.some(
+          (old) =>
+            old.status === 'rejected' &&
+            operation.images.some(
+              (image) => image.clientImageId === old.clientImageId,
+            ),
+        );
+      if (keepsHeld) return reject('submission_quarantined');
       return (
-        manifestRule(operation.images, limits) ??
+        (changed ? heldHashRule(operation.images, model) : undefined) ??
         allow({
           type: 'replace',
           images: operation.images,
-          manifestChanged: manifestChanged(rows, operation.images),
+          manifestChanged: changed,
         })
       );
     }
@@ -476,9 +610,10 @@ export function decideInMemoryPrecedence(
   model: InMemoryModel,
   limits: PhotoLimits,
   now: number,
+  idempotency?: InMemoryIdempotencyStep,
 ): InMemoryVerdict {
   try {
-    return decideRules(request, model, limits, now);
+    return decideRules(request, model, limits, now, idempotency);
   } catch {
     return reject('request_malformed');
   }

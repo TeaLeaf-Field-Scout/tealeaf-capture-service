@@ -43,6 +43,16 @@ describe('validateIdempotencyKey', () => {
   });
 
   it.each([
+    ['a UUID v7', V7],
+    ['an uppercase UUID', V4.toUpperCase()],
+    ['16 characters', 'a'.repeat(16)],
+    ['128 characters', 'a'.repeat(128)],
+    ['every allowed kind of character', 'ABCxyz0189._-._-'],
+  ])('accepts %s', (_label, value) => {
+    expect(validateIdempotencyKey(value)).toEqual({ ok: true, key: value });
+  });
+
+  it.each([
     [undefined, 'missing'],
     [null, 'missing'],
     ['', 'missing'],
@@ -50,7 +60,14 @@ describe('validateIdempotencyKey', () => {
     [{}, 'not_a_string'],
     [[V4, V4], 'not_a_string'],
     ['abc', 'invalid_format'],
-    [V4.toUpperCase(), 'invalid_format'],
+    ['a'.repeat(15), 'invalid_format'],
+    ['a'.repeat(129), 'invalid_format'],
+    ['key with spaces 01', 'invalid_format'],
+    [` ${V4}`, 'invalid_format'],
+    [`${V4}\n`, 'invalid_format'],
+    ['0123456789abcdef/', 'invalid_format'],
+    ['0123456789abcdef:', 'invalid_format'],
+    ['0123456789abcde\u00e9', 'invalid_format'],
   ])('rejects %p with %s', (value, reason) => {
     expect(validateIdempotencyKey(value)).toEqual({ ok: false, reason });
   });
@@ -111,6 +128,28 @@ describe('computeRequestFingerprint', () => {
     expect(computeRequestFingerprint({ ...base, ...change })).not.toBe(
       fingerprint,
     );
+  });
+
+  it.each(['generation', 'manifestVersion'] as const)(
+    'changes with the %s header, present or not',
+    (header) => {
+      const of = (value?: number) =>
+        computeRequestFingerprint({ ...base, [header]: value });
+      expect(of(undefined)).toBe(fingerprint);
+      expect(new Set([of(undefined), of(1), of(2)]).size).toBe(3);
+    },
+  );
+
+  it('keeps the two headers apart from each other and from the body', () => {
+    const of = (extra: Partial<FingerprintInput>) =>
+      computeRequestFingerprint({ ...base, body: {}, ...extra });
+    const variants = [
+      of({ generation: 1 }),
+      of({ manifestVersion: 1 }),
+      of({ body: { generation: 1 } }),
+      of({ body: { manifestVersion: 1 } }),
+    ];
+    expect(new Set(variants).size).toBe(4);
   });
 
   it('ignores Idempotency-Key and correlation headers', () => {

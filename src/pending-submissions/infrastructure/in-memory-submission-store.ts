@@ -10,12 +10,16 @@
  * The idempotency entry is changed only by its own compare-and-set and is never waited on
  * while a later lock is wanted. No Identity request runs while any of these is held.
  *
- * Here there are no locks: `execute` is synchronous, so it decides and applies each
- * transition as one step that no other caller can split.
+ * Here there are no locks: each decision and its transition run synchronously, as one step
+ * that no other caller can split.
+ *
+ * `execute` decides without an idempotency key. `begin` and `complete` are the keyed path:
+ * rules 1 to 4 and the reservation, then rules 5 to 12, the change and the stored answer.
  */
 import { formatBusinessId } from '../../common/ids/business-id';
 import { obsrId } from '../../common/ids/obsr-id';
 import { CaptureHttpError } from '../../common/errors/error-body';
+import { validateIdempotencyKey } from '../../common/identifiers/idempotency-key';
 import {
   DEFAULT_PHOTO_MAX_PER_OBSERVATION,
   DEFAULT_PHOTO_MIN_PER_OBSERVATION,
@@ -24,28 +28,39 @@ import {
 import { InMemoryClaimStore } from '../../object-claims/infrastructure/in-memory-claim-store';
 import {
   decideInMemoryPrecedence,
+  type InMemoryIdempotencyStep,
   type InMemoryRequest,
   type InMemoryTransition,
-  type UndecidedReason,
+  type InMemoryVerdict,
 } from '../domain/decide-in-memory-precedence';
+import {
+  identifyInMemoryOperation,
+  type InMemoryOperationIdentity,
+} from '../domain/in-memory-idempotency';
 import {
   type DeclaredImage,
   type InMemoryFence,
   type InMemoryImageRow,
   type InMemoryModel,
   type InMemoryPendingSubmission,
+  type InMemoryQuarantineRecord,
   type InMemorySubmissionState,
   isLapsed,
 } from '../domain/in-memory-submission.model';
+import {
+  type InMemoryIdempotencyConfig,
+  InMemoryIdempotencyStore,
+} from './in-memory-idempotency-store';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** PROVISIONAL. */
 export const DEFAULT_SUBMISSION_EXPIRY_MS = 7 * DAY_MS;
+/** PROVISIONAL. */
+export const DEFAULT_QUARANTINE_RECORD_MS = 90 * DAY_MS;
 
-export interface InMemorySubmissionConfig {
-  /** Epoch ms. */
-  readonly now: () => number;
+export interface InMemorySubmissionConfig extends InMemoryIdempotencyConfig {
   readonly expiryMs?: number;
+  readonly quarantineRecordMs?: number;
   readonly photoLimits?: PhotoLimits;
 }
 
@@ -83,11 +98,27 @@ export type InMemoryAnswer =
       readonly receipt: InMemoryReceipt;
     }
   | { readonly kind: 'rejected'; readonly error: CaptureHttpError }
-  | { readonly kind: 'undecided'; readonly reason: UndecidedReason }
   | {
       readonly kind: 'failed';
       readonly error: InMemoryObjectKeyNotClaimableError;
     };
+
+/** The right to commit one request. `complete` works once, and only for the owner. */
+export interface InMemoryReservation {
+  readonly kind: 'reserved';
+  readonly ownerEpoch: number;
+  readonly complete: () => InMemoryAnswer;
+}
+
+const rejected = (
+  code: ConstructorParameters<typeof CaptureHttpError>[0],
+): InMemoryAnswer => ({ kind: 'rejected', error: new CaptureHttpError(code) });
+
+interface Located {
+  readonly userId: unknown;
+  readonly clientId: string;
+  readonly key: string;
+}
 
 const declared = (image: DeclaredImage): InMemoryImageRow => ({
   clientImageId: image.clientImageId,
@@ -105,22 +136,107 @@ const inLockOrder = (rows: InMemoryImageRow[]): InMemoryImageRow[] =>
 export class InMemorySubmissionStore {
   private readonly fences = new Map<string, InMemoryFence>();
   private readonly pending = new Map<string, InMemoryPendingSubmission>();
-  /** Stand-in for idempotency entries, only so that their cleanup can be modelled. */
-  private readonly idempotencyEntries = new Set<string>();
+  private readonly quarantines = new Map<string, InMemoryQuarantineRecord[]>();
+  readonly idempotency: InMemoryIdempotencyStore<InMemoryAnswer>;
   private observations = 0;
   private images = 0;
 
   constructor(
     private readonly config: InMemorySubmissionConfig,
     readonly claims = new InMemoryClaimStore(),
-  ) {}
+  ) {
+    this.idempotency = new InMemoryIdempotencyStore(config);
+  }
 
   /** A read: a lapsed record shows as expired even before `expire` has stored it. */
   model(userId: string, clientId: string): InMemoryModel {
-    return this.view(this.keyOf(userId, clientId));
+    const key = this.keyOf(userId, clientId);
+    return { ...this.view(key), quarantined: this.heldRecords(key) };
   }
 
   execute(request: InMemoryRequest): InMemoryAnswer {
+    const located = this.locate(request);
+    return this.settle(located, this.decide(request, located.key));
+  }
+
+  /**
+   * Rules 1 to 4. Returns a final answer (a refusal or a replay), or the reservation of
+   * the key, taking over an abandoned one. A read needs no key and is answered here.
+   */
+  begin(request: InMemoryRequest): InMemoryAnswer | InMemoryReservation {
+    try {
+      if (request.operation.type === 'read') return this.execute(request);
+    } catch {
+      // Not readable: the engine answers below.
+    }
+    const located = this.locate(request);
+    let identity: InMemoryOperationIdentity | undefined;
+    let idempotencyKey = '';
+    let scope = '';
+    const verdict = this.decide(request, located.key, () => {
+      const checked = validateIdempotencyKey(request.idempotencyKey);
+      identity = identifyInMemoryOperation(request.operation);
+      if (!checked.ok || !identity) return { kind: 'invalid' };
+      idempotencyKey = checked.key;
+      scope = JSON.stringify([located.userId, identity.name, checked.key]);
+      return this.idempotency.lookup(scope, identity.fingerprint);
+    });
+    if (verdict.kind === 'replay') {
+      // The stored answer is returned as it was; a finalize replay says 200.
+      const stored = this.idempotency.get(scope)!.answer!.body;
+      return stored.kind === 'accepted' && identity!.name === 'finalize'
+        ? { ...stored, status: 200 }
+        : stored;
+    }
+    if (verdict.kind !== 'reserve') return this.settle(located, verdict);
+    const ownerEpoch = this.idempotency.reserve(
+      scope,
+      idempotencyKey,
+      identity!,
+    );
+    return {
+      kind: 'reserved',
+      ownerEpoch,
+      complete: () => this.complete(request, located, scope, ownerEpoch),
+    };
+  }
+
+  /** `begin` and, if it reserved the key, `complete` at once. */
+  submit(request: InMemoryRequest): InMemoryAnswer {
+    const started = this.begin(request);
+    return started.kind === 'reserved' ? started.complete() : started;
+  }
+
+  private complete(
+    request: InMemoryRequest,
+    located: Located,
+    scope: string,
+    ownerEpoch: number,
+  ): InMemoryAnswer {
+    // A previous owner can neither change anything nor store an answer.
+    if (!this.idempotency.owns(scope, ownerEpoch)) {
+      return rejected('request_in_progress');
+    }
+    const verdict = this.decide(request, located.key);
+    const answer = this.settle(located, verdict);
+    const quarantined =
+      verdict.kind === 'allowed' && verdict.transition.type === 'quarantine';
+    const fence = this.fences.get(located.key);
+    // Only an answer that goes with a state (success or quarantine) is stored.
+    if (fence && (answer.kind === 'accepted' || quarantined)) {
+      const { generation, submissionVersion, manifestVersion } = fence;
+      this.idempotency.complete(scope, ownerEpoch, {
+        body: answer,
+        resulting: { generation, submissionVersion, manifestVersion },
+        succeeded: answer.kind === 'accepted',
+      });
+    } else {
+      this.idempotency.release(scope, ownerEpoch);
+    }
+    return answer;
+  }
+
+  private locate(request: InMemoryRequest): Located {
     // A malformed request has no usable key; the engine rejects it before any lookup matters.
     let userId: unknown;
     let clientId = '';
@@ -130,18 +246,46 @@ export class InMemorySubmissionStore {
     } catch {
       // Left unusable: the engine answers for the hostile or missing part.
     }
-    const key = this.keyOf(userId, clientId);
-    const verdict = decideInMemoryPrecedence(
+    return { userId, clientId, key: this.keyOf(userId, clientId) };
+  }
+
+  private decide(
+    request: InMemoryRequest,
+    key: string,
+    lookup?: InMemoryIdempotencyStep['lookup'],
+  ): InMemoryVerdict {
+    return decideInMemoryPrecedence(
       request,
-      { fence: this.fences.get(key), pending: this.pending.get(key) },
+      {
+        fence: this.fences.get(key),
+        pending: this.pending.get(key),
+        quarantined: this.heldRecords(key),
+      },
       this.config.photoLimits ?? {
         minPerObservation: DEFAULT_PHOTO_MIN_PER_OBSERVATION,
         maxPerObservation: DEFAULT_PHOTO_MAX_PER_OBSERVATION,
       },
       this.config.now(),
+      lookup && { lookup },
     );
-    if (verdict.kind !== 'allowed') return verdict;
+  }
+
+  private settle(
+    { key, clientId }: Located,
+    verdict: InMemoryVerdict,
+  ): InMemoryAnswer {
+    if (verdict.kind === 'rejected') return verdict;
+    // `reserve` and `replay` come only from the keyed path, which handles them itself.
+    if (verdict.kind !== 'allowed') return rejected('request_malformed');
     return this.apply(key, clientId, verdict.transition);
+  }
+
+  private heldRecords(key: string): InMemoryQuarantineRecord[] {
+    const retention =
+      this.config.quarantineRecordMs ?? DEFAULT_QUARANTINE_RECORD_MS;
+    return (this.quarantines.get(key) ?? []).filter(
+      (record) => this.config.now() < record.quarantinedAt + retention,
+    );
   }
 
   /**
@@ -173,15 +317,9 @@ export class InMemorySubmissionStore {
     );
   }
 
-  rememberIdempotencyKey(idempotencyKey: string): void {
-    this.idempotencyEntries.add(idempotencyKey);
-  }
-
   /** Removes idempotency entries only. Returns how many. */
   cleanUpIdempotencyEntries(): number {
-    const count = this.idempotencyEntries.size;
-    this.idempotencyEntries.clear();
-    return count;
+    return this.idempotency.clear();
   }
 
   private keyOf(userId: unknown, clientId: unknown): string {
@@ -219,6 +357,24 @@ export class InMemorySubmissionStore {
       return accepted(200);
     }
 
+    if (transition.type === 'restart') {
+      // Works from the fence alone. An unswept old row still has objects to release.
+      const { estateId, divisionId, generation } = this.fences.get(key)!;
+      this.pending.get(key)?.images.forEach((image) => this.release(image));
+      this.commit(key, {
+        estateId,
+        divisionId,
+        state: 'evidence_pending',
+        generation: generation + 1,
+        submissionVersion: 1,
+        manifestVersion: 1,
+        expiresAt: this.nextExpiry(),
+        observationId: null,
+        images: inLockOrder(transition.images.map(declared)),
+      });
+      return accepted(201);
+    }
+
     // Every other transition needs a live pending row.
     const row = this.pending.get(key)!;
     switch (transition.type) {
@@ -236,12 +392,16 @@ export class InMemorySubmissionStore {
         row.images
           .filter((old) => !images.includes(old))
           .forEach((old) => this.release(old));
+        // While quarantined, only a new manifest recovers and extends the expiry.
+        const stays =
+          row.state === 'quarantined' && !transition.manifestChanged;
         this.commit(key, {
           ...row,
+          state: stays ? 'quarantined' : 'evidence_pending',
           submissionVersion: row.submissionVersion + 1,
           manifestVersion:
             row.manifestVersion + (transition.manifestChanged ? 1 : 0),
-          expiresAt: this.nextExpiry(),
+          expiresAt: stays ? row.expiresAt : this.nextExpiry(),
           images: inLockOrder(images),
         });
         return accepted(200);
@@ -268,6 +428,18 @@ export class InMemorySubmissionStore {
         return accepted(200);
       }
       case 'quarantine':
+        this.quarantines.set(key, [
+          ...this.heldRecords(key),
+          ...row.images
+            .filter((i) => i.clientImageId === transition.clientImageId)
+            .map(({ clientImageId, sha256 }) =>
+              Object.freeze({
+                clientImageId,
+                sha256,
+                quarantinedAt: this.config.now(),
+              }),
+            ),
+        ]);
         // Not accepted activity, so the expiry is not extended.
         this.commit(key, {
           ...row,
