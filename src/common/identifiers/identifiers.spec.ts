@@ -142,6 +142,19 @@ describe('computeRequestFingerprint', () => {
     );
   });
 
+  it('separates bodies that differ only by a __proto__ key', () => {
+    const of = (json: string) =>
+      computeRequestFingerprint({ ...base, body: JSON.parse(json) });
+    expect(of('{"a":1,"__proto__":{"x":1}}')).not.toBe(of('{"a":1}'));
+    expect(of('{"a":{"__proto__":1}}')).not.toBe(of('{"a":{}}'));
+  });
+
+  it('serializes dates by their value', () => {
+    const of = (at: Date) =>
+      computeRequestFingerprint({ ...base, body: { at } });
+    expect(of(new Date(0))).not.toBe(of(new Date(1)));
+  });
+
   it('does not lose a __proto__ key', () => {
     const of = (json: string) =>
       computeRequestFingerprint({ ...base, body: JSON.parse(json) });

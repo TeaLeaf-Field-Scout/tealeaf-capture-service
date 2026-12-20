@@ -10,16 +10,15 @@ import {
   CORRELATION_ID_HEADER,
   type CorrelationIdRequest,
 } from '../correlation-id/correlation-id.middleware';
-import { buildErrorBody, CaptureHttpError, getErrorStatus } from './error-body';
+import { buildErrorBody, CaptureHttpError } from './error-body';
+import { INTERNAL_ERROR_CODE, mapFrameworkError } from './map-framework-error';
 
 export const AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS = 5;
 
-/** Code of the generic 500 body. Deliberately not a registry code. */
-export const INTERNAL_ERROR_CODE = 'internal_error';
-
 /**
- * NOT registered yet. It catches everything, so Nest's own HttpExceptions (unknown route,
- * ValidationPipe, body too large) would become 500: map those before registering it.
+ * NOT registered yet. Registering it changes existing responses: the body shape for every
+ * error, and ValidationPipe failures from 400 to 422. 4xx without a rule of their own
+ * become 400.
  */
 @Catch()
 export class CaptureExceptionFilter implements ExceptionFilter {
@@ -36,22 +35,24 @@ export class CaptureExceptionFilter implements ExceptionFilter {
       response.setHeader(CORRELATION_ID_HEADER, correlationId);
     }
 
-    if (exception instanceof CaptureHttpError) {
-      if (exception.code === 'auth.unavailable') {
-        response.setHeader('Retry-After', AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS);
-      }
-      response
-        .status(getErrorStatus(exception.code))
-        .json(buildErrorBody(exception.code, correlationId, exception.details));
+    const { code, status } = mapFrameworkError(exception);
+
+    if (code === INTERNAL_ERROR_CODE) {
+      // Class name only: messages and stacks can carry SQL or request data.
+      const kind =
+        exception instanceof Error
+          ? exception.constructor.name
+          : typeof exception;
+      this.logger.error(`Unhandled ${kind} correlationId=${correlationId}`);
+      response.status(status).json({ code, correlationId });
       return;
     }
 
-    // Class name only: messages and stacks can carry SQL or request data.
-    const kind =
-      exception instanceof Error
-        ? exception.constructor.name
-        : typeof exception;
-    this.logger.error(`Unhandled ${kind} correlationId=${correlationId}`);
-    response.status(500).json({ code: INTERNAL_ERROR_CODE, correlationId });
+    if (code === 'auth.unavailable') {
+      response.setHeader('Retry-After', AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS);
+    }
+    const details =
+      exception instanceof CaptureHttpError ? exception.details : undefined;
+    response.status(status).json(buildErrorBody(code, correlationId, details));
   }
 }

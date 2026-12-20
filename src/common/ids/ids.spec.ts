@@ -4,7 +4,6 @@ import {
   FOREIGN_ID_MAX_LENGTH,
   ID_PREFIXES,
   IDEMPOTENCY_RETENTION_DAYS,
-  canonicalJson,
   decideIdempotency,
   formatBusinessId,
   isBusinessId,
@@ -17,9 +16,8 @@ import {
   obsrId,
   parseBusinessId,
   parseObsrId,
-  requestFingerprint,
-  validateIdempotencyKey,
 } from './index';
+import { computeRequestFingerprint } from '../identifiers';
 
 describe('prefixes', () => {
   it('lists owned prefixes first, then foreign ones (15 in total)', () => {
@@ -260,63 +258,15 @@ describe('internal and local ids', () => {
   });
 });
 
-describe('validateIdempotencyKey', () => {
-  it('accepts valid keys at the length limits', () => {
-    expect(validateIdempotencyKey('a'.repeat(16))).toBe(true);
-    expect(validateIdempotencyKey('A-b_9'.repeat(25) + 'abc')).toBe(true); // 128
-    expect(validateIdempotencyKey(newInternalId())).toBe(true);
-  });
-  it.each([
-    'a'.repeat(15),
-    'a'.repeat(129),
-    '',
-    'a'.repeat(15) + ' ',
-    'a'.repeat(15) + '.',
-    'a'.repeat(15) + '/',
-    'a'.repeat(15) + 'é',
-    'a'.repeat(15) + '\n',
-  ])('rejects %p', (k) => {
-    expect(validateIdempotencyKey(k)).toBe(false);
-  });
-  it('rejects non-strings', () => {
-    expect(validateIdempotencyKey(undefined)).toBe(false);
-    expect(validateIdempotencyKey(1234567890123456)).toBe(false);
-  });
-});
-
-describe('canonical JSON and fingerprint', () => {
-  it('ignores key order at every level', () => {
-    const a = { b: 1, a: { d: [1, 2], c: null } };
-    const b = { a: { c: null, d: [1, 2] }, b: 1 };
-    expect(canonicalJson(a)).toBe('{"a":{"c":null,"d":[1,2]},"b":1}');
-    expect(canonicalJson(a)).toBe(canonicalJson(b));
-    expect(requestFingerprint(a)).toBe(requestFingerprint(b));
-  });
-  it('keeps array order significant', () => {
-    expect(requestFingerprint([1, 2])).not.toBe(requestFingerprint([2, 1]));
-  });
-  it('different payloads give different fingerprints', () => {
-    expect(requestFingerprint({ a: 1 })).not.toBe(requestFingerprint({ a: 2 }));
-    expect(requestFingerprint({ a: 1 })).not.toBe(
-      requestFingerprint({ a: '1' }),
-    );
-  });
-  it('is sha256 hex and stable', () => {
-    const fp = requestFingerprint({ a: 1 });
-    expect(fp).toMatch(/^[0-9a-f]{64}$/);
-    expect(fp).toBe(requestFingerprint({ a: 1 }));
-  });
-  it('omits undefined object values and handles primitives and dates', () => {
-    expect(canonicalJson({ a: 1, b: undefined })).toBe('{"a":1}');
-    expect(canonicalJson(undefined)).toBe('null');
-    expect(canonicalJson('x')).toBe('"x"');
-    expect(canonicalJson(new Date(0))).toBe('"1970-01-01T00:00:00.000Z"');
-  });
-});
-
 describe('decideIdempotency', () => {
-  const fp = requestFingerprint({ a: 1 });
-  const other = requestFingerprint({ a: 2 });
+  const of = (a: number) =>
+    computeRequestFingerprint({
+      method: 'POST',
+      routeTemplate: '/items',
+      body: { a },
+    });
+  const fp = of(1);
+  const other = of(2);
 
   it('retention is 14 days', () => {
     expect(IDEMPOTENCY_RETENTION_DAYS).toBe(14);

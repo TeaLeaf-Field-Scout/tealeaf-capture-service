@@ -29,8 +29,9 @@ Clients treat business IDs as opaque. Parsing is for the owner service only.
 
 ## Idempotency (pure helpers)
 
-- `validateIdempotencyKey`: 16 to 128 characters, letters, digits, hyphen, underscore.
-- `requestFingerprint`: sha256 hex of canonical JSON (keys sorted, so key order does not matter).
+- Key validation and request fingerprints are in `src/common/identifiers/`, not in this module.
+  - `validateIdempotencyKey`: lowercase UUID, version 4 or 7. Returns a typed result.
+  - `computeRequestFingerprint`: sha256 hex of canonical JSON of method, route template, path parameters and body (keys sorted, so key order does not matter).
 - `decideIdempotency(existingRecord, fingerprint)` returns one of:
   - `execute`: no record yet.
   - `replay`: same key, same payload, already completed.
