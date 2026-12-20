@@ -19,8 +19,17 @@ Foundation only: no schema, no endpoints, no new dependencies. **Every contract 
 ## Storage port (`src/infrastructure/storage/storage.port.ts`)
 
 - Interface, `STORAGE_PORT` token and `StorageError` only. Operations: put, get, get metadata, delete, create time-limited read URL. Object key rules are comments.
-- No implementation, no provider package, no fake adapter. Nothing registers `STORAGE_PORT`.
+- No real implementation and no provider package. `SyntheticObjectStorage` (in memory) is for tests only. Nothing registers `STORAGE_PORT`.
+- Object keys are opaque and come from an `ObjectKeyGenerator`.
 - Unchanged behaviour: `STORAGE_ENABLED` defaults to `false`. If it is `true`, startup fails fast because no adapter exists.
+
+## Object-key claims (`src/object-claims/`)
+
+In-memory model of rules the database will enforce later. Nothing is persisted or registered.
+
+- One claim per key: `evidence` or `deletion`. A deletion claim never reverts, and its key is never reused.
+- Evidence can be invalidated only while not finalized. Finalized evidence is immutable and never deleted.
+- Cleanup deletes only under a deletion claim. It revisits every deletion claim, so a late write is deleted again and counted in `reappeared`.
 
 ## Token verifier (`src/common/auth/`)
 
