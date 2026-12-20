@@ -24,10 +24,11 @@ Foundation only: no schema, no endpoints, no new dependencies. **Every contract 
 
 ## Token verifier (`src/common/auth/`)
 
-- `TokenVerifier` interface, `KeyProvider` interface, `Rs256TokenVerifier` (node:crypto only) and an `InMemoryKeyProvider` for tests.
-- RS256 only. `none`, HS256 and every other algorithm are rejected before any key is used. A missing or unknown `kid` is rejected.
-- Claims: `iss = tealeaf-identity`, `aud` contains `tealeaf-api`, `exp` and `iat` required (default clock skew 30 seconds), `sub`, `role`, `sid`, `did`, `jti` non-empty strings.
-- Stable error codes: `auth.token_missing`, `auth.token_malformed`, `auth.token_invalid`, `auth.token_expired`, `auth.unsupported_algorithm`, `auth.unknown_key`. Messages are fixed per code and never include the token.
+- `TokenVerifier` interface, `KeyResolver` port, `Rs256TokenVerifier` (node:crypto only), `extractBearerToken` and an `InMemoryKeyResolver` for tests.
+- The verifier takes a config object (issuer, audience, key resolver, clock, clock tolerance) and reads no environment or files. All settings are provisional; the default tolerance is 30 seconds.
+- RS256 only. `none`, HS256 and every other algorithm are rejected before any key is used, as is any `crit` header.
+- Required claims: `iss`, `aud`, `exp`, `sub`. `nbf`, `iat`, `role`, `sid`, `did` and `jti` are optional but type-checked. No device claim is required.
+- Failures are `TokenVerificationError`, a `CaptureHttpError`: `auth.token_missing`, `auth.token_malformed`, `auth.token_expired`, `auth.token_invalid` (401) or `auth.unavailable` (503, keys could not be obtained). The detailed `reason` is never serialized.
 - Tests use RSA keys generated in memory. No key is stored in the repository.
 
 ## Intentionally NOT implemented

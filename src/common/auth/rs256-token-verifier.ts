@@ -1,10 +1,11 @@
-import { verify as cryptoVerify } from 'node:crypto';
-import type { KeyProvider } from './key-provider';
+import { type KeyObject, verify as cryptoVerify } from 'node:crypto';
+import { extractBearerToken } from './bearer-token';
+import { isUsableRsaPublicKey, type KeyResolver } from './key-provider';
 import {
-  DEFAULT_CLOCK_SKEW_SECONDS,
-  TOKEN_AUDIENCE,
-  TOKEN_ISSUER,
+  DEFAULT_CLOCK_TOLERANCE_SECONDS,
   type TokenClaims,
+  type TokenErrorCode,
+  type TokenFailureReason,
   TokenVerificationError,
   type TokenVerifier,
 } from './token-verifier';
@@ -12,38 +13,49 @@ import {
 /** Tokens longer than this are rejected before any parsing. */
 const MAX_TOKEN_LENGTH = 8192;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
+const ALGORITHM = 'RS256';
 
-export interface Rs256TokenVerifierOptions {
-  readonly keyProvider: KeyProvider;
-  /** Allowed clock difference in seconds, applied to exp and iat. Default 30. */
-  readonly clockSkewSeconds?: number;
-  /** Clock in milliseconds since the epoch. Tests only. */
-  readonly now?: () => number;
+/** Everything the verifier needs. It never reads the environment or files. */
+export interface Rs256TokenVerifierConfig {
+  readonly issuer: string;
+  /** The token must name at least one of these. */
+  readonly audience: string | readonly string[];
+  readonly keyResolver: KeyResolver;
+  /** Clock in milliseconds since the epoch. */
+  readonly now: () => number;
+  /** PROVISIONAL default. Applied to exp, nbf and iat. */
+  readonly clockToleranceSeconds?: number;
+  /** Fixed: it can only ever say RS256. */
+  readonly allowedAlgorithms?: readonly [typeof ALGORITHM];
 }
 
 type JsonObject = Record<string, unknown>;
 
-function fail(
-  code: ConstructorParameters<typeof TokenVerificationError>[0],
-): never {
-  throw new TokenVerificationError(code);
+function fail(code: TokenErrorCode, reason: TokenFailureReason): never {
+  throw new TokenVerificationError(code, reason);
 }
 
+const malformed = () => fail('auth.token_malformed', 'malformed');
+const invalid = (reason: TokenFailureReason) =>
+  fail('auth.token_invalid', reason);
+
 function decodeSegment(segment: string): Buffer {
-  if (!BASE64URL.test(segment)) return fail('auth.token_malformed');
+  // A length of 4n+1 cannot be base64url; Buffer would silently drop the last character.
+  if (!BASE64URL.test(segment) || segment.length % 4 === 1) return malformed();
   return Buffer.from(segment, 'base64url');
 }
 
 function parseJsonObject(segment: string): JsonObject {
+  const bytes = decodeSegment(segment);
   let value: unknown;
   try {
     // The parser error is dropped on purpose: it can quote parts of the input.
-    value = JSON.parse(decodeSegment(segment).toString('utf8'));
+    value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
-    return fail('auth.token_malformed');
+    return malformed();
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return fail('auth.token_malformed');
+    return malformed();
   }
   return value as JsonObject;
 }
@@ -59,42 +71,65 @@ const isNumericDate = (value: unknown): value is number =>
  * then claims. The token and its parts are never included in an error.
  */
 export class Rs256TokenVerifier implements TokenVerifier {
-  private readonly keyProvider: KeyProvider;
-  private readonly clockSkewSeconds: number;
+  private readonly issuer: string;
+  private readonly audiences: readonly string[];
+  private readonly keyResolver: KeyResolver;
   private readonly now: () => number;
+  private readonly toleranceSeconds: number;
 
-  constructor(options: Rs256TokenVerifierOptions) {
-    const skew = options.clockSkewSeconds ?? DEFAULT_CLOCK_SKEW_SECONDS;
-    if (!Number.isFinite(skew) || skew < 0) {
-      throw new RangeError('clockSkewSeconds must be a number >= 0');
+  constructor(config: Rs256TokenVerifierConfig) {
+    const tolerance =
+      config.clockToleranceSeconds ?? DEFAULT_CLOCK_TOLERANCE_SECONDS;
+    if (!Number.isFinite(tolerance) || tolerance < 0) {
+      throw new RangeError('clockToleranceSeconds must be a number >= 0');
     }
-    this.keyProvider = options.keyProvider;
-    this.clockSkewSeconds = skew;
-    this.now = options.now ?? Date.now;
+    if (!isNonEmptyString(config.issuer)) {
+      throw new TypeError('issuer is required');
+    }
+    const audiences = [config.audience].flat();
+    if (audiences.length === 0 || !audiences.every(isNonEmptyString)) {
+      throw new TypeError('audience is required');
+    }
+    const algorithms: readonly unknown[] = config.allowedAlgorithms ?? [
+      ALGORITHM,
+    ];
+    if (algorithms.length !== 1 || algorithms[0] !== ALGORITHM) {
+      throw new TypeError('allowedAlgorithms can only be ["RS256"]');
+    }
+    this.issuer = config.issuer;
+    this.audiences = audiences;
+    this.keyResolver = config.keyResolver;
+    this.now = config.now;
+    this.toleranceSeconds = tolerance;
+  }
+
+  /** Takes the raw Authorization header value. */
+  async verifyAuthorizationHeader(header: unknown): Promise<TokenClaims> {
+    return this.verify(extractBearerToken(header));
   }
 
   async verify(token: unknown): Promise<TokenClaims> {
     if (typeof token !== 'string' || token.length === 0) {
-      return fail('auth.token_missing');
+      return fail('auth.token_missing', 'missing');
     }
-    if (token.length > MAX_TOKEN_LENGTH) return fail('auth.token_malformed');
+    if (token.length > MAX_TOKEN_LENGTH) return malformed();
 
     const parts = token.split('.');
-    if (parts.length !== 3) return fail('auth.token_malformed');
+    if (parts.length !== 3) return malformed();
     const [headerPart, payloadPart, signaturePart] = parts;
-    if (!headerPart || !payloadPart) return fail('auth.token_malformed');
-
     const header = parseJsonObject(headerPart);
     const payload = parseJsonObject(payloadPart);
+    // An empty signature is judged after alg, so that "none" is reported as such.
+    const signature = signaturePart ? decodeSegment(signaturePart) : undefined;
 
     // Only RS256. "none", HS256 (algorithm confusion) and everything else stop here.
-    if (header.alg !== 'RS256') return fail('auth.unsupported_algorithm');
-    if (!isNonEmptyString(header.kid)) return fail('auth.unknown_key');
-    const key = await this.keyProvider.getPublicKey(header.kid);
-    if (!key) return fail('auth.unknown_key');
+    if (header.alg !== ALGORITHM) return invalid('unsupported_algorithm');
+    // No critical extension is recognized, so any "crit" (well formed or not) is refused.
+    if (Object.hasOwn(header, 'crit')) return invalid('unsupported_header');
+    if (!signature) return malformed();
+    if (!isNonEmptyString(header.kid)) return invalid('unknown_key');
+    const key = await this.resolveKey(header.kid);
 
-    if (!signaturePart) return fail('auth.token_malformed');
-    const signature = decodeSegment(signaturePart);
     let signatureValid = false;
     try {
       signatureValid = cryptoVerify(
@@ -106,49 +141,75 @@ export class Rs256TokenVerifier implements TokenVerifier {
     } catch {
       signatureValid = false;
     }
-    if (!signatureValid) return fail('auth.token_invalid');
+    if (!signatureValid) return invalid('signature');
 
     return this.validateClaims(payload);
   }
 
+  private async resolveKey(kid: string): Promise<KeyObject> {
+    let key: KeyObject | 'unknown_key';
+    try {
+      key = await this.keyResolver.resolveKey(kid);
+    } catch {
+      // KeyResolutionError, or any other resolver fault: we could not check the token.
+      return fail('auth.unavailable', 'key_resolution');
+    }
+    if (key === 'unknown_key') return invalid('unknown_key');
+    // The resolver is a port: never let another key type verify an "RS256" token.
+    if (!isUsableRsaPublicKey(key)) return invalid('unsupported_key');
+    return key;
+  }
+
   private validateClaims(payload: JsonObject): TokenClaims {
-    const { iss, aud, exp, iat, sub, role, sid, did, jti } = payload;
+    const { iss, aud, exp, nbf, iat, sub, role, sid, did, jti } = payload;
 
-    if (iss !== TOKEN_ISSUER) return fail('auth.token_invalid');
-    const audiences: unknown[] = Array.isArray(aud) ? aud : [aud];
-    if (!audiences.includes(TOKEN_AUDIENCE)) return fail('auth.token_invalid');
-    if (!isNumericDate(exp) || !isNumericDate(iat)) {
-      return fail('auth.token_invalid');
+    if (iss !== this.issuer) return invalid('issuer');
+    const tokenAudiences = (Array.isArray(aud) ? aud : [aud]).filter(
+      isNonEmptyString,
+    );
+    if (!tokenAudiences.some((value) => this.audiences.includes(value))) {
+      return invalid('audience');
     }
+    if (!isNumericDate(exp) || !isNonEmptyString(sub)) return invalid('claims');
+
+    // Optional claims: not required, but rejected when present with the wrong type.
+    const times = { nbf, iat };
+    const texts = { role, sid, did, jti };
     if (
-      !isNonEmptyString(sub) ||
-      !isNonEmptyString(role) ||
-      !isNonEmptyString(sid) ||
-      !isNonEmptyString(did) ||
-      !isNonEmptyString(jti)
+      !Object.values(times).every(
+        (value) => value === undefined || isNumericDate(value),
+      ) ||
+      !Object.values(texts).every(
+        (value) => value === undefined || isNonEmptyString(value),
+      )
     ) {
-      return fail('auth.token_invalid');
+      return invalid('claims');
     }
 
+    // Written so that an invalid clock (NaN) can never let a token through.
     const nowSeconds = this.now() / 1000;
-    if (nowSeconds > exp + this.clockSkewSeconds)
-      return fail('auth.token_expired');
-    if (iat > nowSeconds + this.clockSkewSeconds)
-      return fail('auth.token_invalid');
+    if (!(nowSeconds <= exp + this.toleranceSeconds)) {
+      return fail('auth.token_expired', 'expired');
+    }
+    const latestStart = nowSeconds + this.toleranceSeconds;
+    for (const start of Object.values(times)) {
+      if (start !== undefined && !((start as number) <= latestStart)) {
+        return invalid('not_yet_valid');
+      }
+    }
 
+    // Only known claims are returned.
+    const optional = Object.fromEntries(
+      Object.entries({ ...times, ...texts }).filter(
+        ([, value]) => value !== undefined,
+      ),
+    );
     return {
-      iss,
-      aud:
-        typeof aud === 'string'
-          ? aud
-          : (aud as string[]).filter((a) => typeof a === 'string'),
+      ...(optional as Partial<TokenClaims>),
+      iss: this.issuer,
+      aud: typeof aud === 'string' ? aud : tokenAudiences,
       exp,
-      iat,
       sub,
-      role,
-      sid,
-      did,
-      jti,
     };
   }
 }
