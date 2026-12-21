@@ -1,16 +1,21 @@
 /**
  * Retry budget, maximum authorization age and evaluator call counting for one client
- * request. Pure logic: the evaluator, the clock and the delay are injected. Not wired into
- * the app, and it knows nothing about HTTP, the database or storage.
+ * request. Pure logic: the evaluator, both clocks, the scheduler and the delay are
+ * injected. Not wired into the app, and it knows nothing about HTTP, the database or storage.
  *
  * LOCK RULE: never call authorize() or authorizeWithBudget() while holding a database row
  * lock. This module holds no lock and cannot check that for the caller (test 63 needs the
  * database). The age check after a lock is taken also belongs to the caller, which can use
  * `answeredAt` for it.
  *
- * The time budget is checked before each call and when each answer arrives. It cannot
- * interrupt a call that never settles: the evaluator adapter must apply its own timeout
- * and reject with EvaluatorTransportError.
+ * DEADLINE RULE: the deadline is retryBudgetMs after the first evaluator call, measured
+ * on the monotonic clock. A call starts, and an answer counts, only while less than
+ * retryBudgetMs has passed: exactly at the deadline is too late. Every wait on the
+ * evaluator or the delay is raced against a timer, so a promise that never settles cannot
+ * hold the request. Whatever settles late is ignored, ALLOW, DENY or error.
+ *
+ * Any timing anomaly fails closed: an unusable configuration, a clock that throws, is not
+ * finite or (monotonic only) goes backwards, or a scheduler that throws.
  */
 import { CaptureHttpError } from '../../common/errors/error-body';
 import {
@@ -27,7 +32,7 @@ import { parseEvaluatorResponse } from './parse-evaluator-response';
 
 export interface AuthorizationBudgetConfig {
   maxAuthorizationAgeMs: number;
-  /** Counted from the first evaluator call of the request. */
+  /** The overall deadline, counted from the first evaluator call of the request. */
   retryBudgetMs: number;
   maxEvaluatorCalls: number;
 }
@@ -40,15 +45,25 @@ export const PROVISIONAL_DEFAULTS: Readonly<AuthorizationBudgetConfig> =
     maxEvaluatorCalls: 3,
   });
 
+/** A one-shot timer. */
+export interface DeadlineScheduler {
+  /** Runs `callback` once after `delayMs`. The returned function cancels the timer. */
+  schedule(callback: () => void, delayMs: number): () => void;
+}
+
 export interface AuthorizationBudgetDependencies {
   evaluator: AuthorizationEvaluator;
-  /** Epoch milliseconds. */
+  /** Epoch milliseconds. Only for the age of an answer, never for a duration. */
   clock: Clock;
+  /** Milliseconds from an arbitrary origin, never going backwards. For all durations. */
+  monotonicClock: Clock;
+  scheduler: DeadlineScheduler;
   /**
    * Waits before retry number 1, 2, ... of a failed call. The back-off and jitter policy
-   * belongs to the implementation.
+   * belongs to the implementation. `signal` aborts when the deadline ends the wait, so
+   * that the implementation can clear its own timer.
    */
-  delay: (retryNumber: number) => Promise<void>;
+  delay: (retryNumber: number, signal?: AbortSignal) => Promise<void>;
   config: AuthorizationBudgetConfig;
 }
 
@@ -88,6 +103,84 @@ function claimsAllow(raw: unknown): boolean {
   }
 }
 
+/** The longest delay a JavaScript timer can hold. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+function isUsableConfig({
+  maxAuthorizationAgeMs,
+  retryBudgetMs,
+  maxEvaluatorCalls,
+}: AuthorizationBudgetConfig): boolean {
+  return (
+    Number.isFinite(maxAuthorizationAgeMs) &&
+    maxAuthorizationAgeMs >= 0 &&
+    Number.isFinite(retryBudgetMs) &&
+    retryBudgetMs > 0 &&
+    retryBudgetMs <= MAX_TIMER_MS &&
+    Number.isSafeInteger(maxEvaluatorCalls) &&
+    maxEvaluatorCalls >= 1
+  );
+}
+
+/** NaN when the clock throws. */
+function read(clock: Clock): number {
+  try {
+    return clock();
+  } catch {
+    return Number.NaN;
+  }
+}
+
+type Settled<T> =
+  | { kind: 'value'; value: T }
+  | { kind: 'error'; error: unknown }
+  | { kind: 'expired' };
+
+/**
+ * Runs `start` for at most `remainingMs`. The first of answer and timer wins and the other
+ * is dropped; a late rejection is still handled here. The timer is cancelled on every path.
+ * Rejects only if the scheduler throws.
+ */
+function settleWithin<T>(
+  scheduler: DeadlineScheduler,
+  remainingMs: number,
+  start: (signal: AbortSignal) => Promise<T>,
+): Promise<Settled<T>> {
+  return new Promise((resolve, reject) => {
+    const controller = new AbortController();
+    let done = false;
+    let cancel: (() => void) | undefined;
+    const finish = (settled: Settled<T>) => {
+      if (done) return;
+      done = true;
+      try {
+        cancel?.();
+        resolve(settled);
+      } catch (error) {
+        reject(error as Error);
+      }
+    };
+
+    cancel = scheduler.schedule(() => {
+      if (done) return;
+      finish({ kind: 'expired' });
+      controller.abort();
+    }, remainingMs);
+    // A scheduler that fired at once: nothing may be started.
+    if (done) return cancel();
+
+    const failed = (error: unknown) => finish({ kind: 'error', error });
+    try {
+      start(controller.signal).then(
+        (value) => finish({ kind: 'value', value }),
+        failed,
+      );
+    } catch (error) {
+      failed(error);
+    }
+  });
+}
+
 /**
  * One session per client request. Every authorize() on it (finalize makes two) shares one
  * call count, one deadline, one allowed version change and one allowed stale answer. A
@@ -95,10 +188,21 @@ function claimsAllow(raw: unknown): boolean {
  */
 export function createAuthorizationSession(
   request: EvaluatorRequest,
-  { evaluator, clock, delay, config }: AuthorizationBudgetDependencies,
+  {
+    evaluator,
+    clock,
+    monotonicClock,
+    scheduler,
+    delay,
+    config,
+  }: AuthorizationBudgetDependencies,
 ): AuthorizationSession {
+  const limits = { ...config };
+  const usable = isUsableConfig(limits);
   let calls = 0;
   let startedAt: number | undefined;
+  let lastTick: number | undefined;
+  let clockBroken = false;
   let retries = 0;
   let staleAnswers = 0;
   let versionChanges = 0;
@@ -119,35 +223,58 @@ export function createAuthorizationSession(
       error: new CaptureHttpError('auth.unavailable'),
     });
 
-  // Written so that a NaN clock or limit can never permit a call.
-  const mayCall = (now: number) =>
-    calls < config.maxEvaluatorCalls &&
-    now - (startedAt ?? now) < config.retryBudgetMs;
+  /** The monotonic clock. NaN from the first anomaly on, for the whole session. */
+  const tick = (): number => {
+    const now = read(monotonicClock);
+    if (!Number.isFinite(now) || now < (lastTick ?? now)) clockBroken = true;
+    if (clockBroken) return Number.NaN;
+    lastTick = now;
+    return now;
+  };
 
-  /** False when no further call is allowed or the delay itself failed. */
+  /** Time left until the deadline at `now`; 0 when none is left or `now` is NaN. */
+  const remainingAt = (now: number): number => {
+    const left = limits.retryBudgetMs - (now - (startedAt ?? now));
+    return left > 0 ? left : 0;
+  };
+
+  /** False when no further call is allowed, or the delay failed or did not finish. */
   async function waitForRetry(): Promise<boolean> {
-    if (!mayCall(clock())) return false;
+    const remaining = remainingAt(tick());
+    if (calls >= limits.maxEvaluatorCalls || remaining === 0) return false;
     retries += 1;
-    try {
-      await delay(retries);
-    } catch {
-      return false;
-    }
-    return true;
+    const waited = await settleWithin(scheduler, remaining, (signal) =>
+      delay(retries, signal),
+    );
+    return waited.kind === 'value';
   }
 
-  async function authorize(): Promise<BudgetedAuthorization> {
+  async function evaluateUntilFinal(): Promise<BudgetedAuthorization> {
     for (;;) {
       if (refusal) return answer(refusal);
-      const before = clock();
-      if (!mayCall(before)) return unavailable();
+      const before = tick();
+      const remaining = remainingAt(before);
+      if (
+        !usable ||
+        calls >= limits.maxEvaluatorCalls ||
+        !Number.isFinite(before) ||
+        remaining === 0
+      ) {
+        return unavailable();
+      }
       startedAt ??= before;
-      calls += 1;
 
-      let raw: unknown;
-      try {
-        raw = await evaluator.evaluate({ ...request });
-      } catch (thrown) {
+      const settled = await settleWithin(scheduler, remaining, (signal) => {
+        calls += 1;
+        return evaluator.evaluate({ ...request }, signal);
+      });
+      // Too late, whatever it says. The timer may not have run yet, so ask the clock too.
+      if (settled.kind === 'expired' || remainingAt(tick()) === 0) {
+        return unavailable();
+      }
+
+      if (settled.kind === 'error') {
+        const thrown = settled.error;
         const error = mapEvaluatorError(thrown);
         if (error.code !== 'auth.unavailable') {
           return refuse({ outcome: 'deny', error });
@@ -162,17 +289,15 @@ export function createAuthorizationSession(
         return unavailable();
       }
 
-      const answeredAt = clock();
+      const raw = settled.value;
+      const answeredAt = read(clock);
+      if (!Number.isFinite(answeredAt)) return unavailable();
       const decision = decide(request, raw, () => answeredAt, {
-        maxAuthorizationAgeMs: config.maxAuthorizationAgeMs,
+        maxAuthorizationAgeMs: limits.maxAuthorizationAgeMs,
       });
       if (decision.outcome === 'deny') return refuse(decision);
       // Another authorize() on this session may have been refused meanwhile.
       if (refusal) return answer(refusal);
-      // An answer that arrives after the deadline is not used.
-      if (!(answeredAt - startedAt <= config.retryBudgetMs)) {
-        return unavailable();
-      }
       if (decision.outcome === 'unavailable') {
         if (claimsAllow(raw) && (await waitForRetry())) continue;
         return unavailable();
@@ -196,6 +321,15 @@ export function createAuthorizationSession(
         continue;
       }
       return { ...decision, answeredAt, evaluatorCalls: calls };
+    }
+  }
+
+  async function authorize(): Promise<BudgetedAuthorization> {
+    try {
+      return await evaluateUntilFinal();
+    } catch {
+      // For example a throwing scheduler. Fails closed like every other fault.
+      return unavailable();
     }
   }
 

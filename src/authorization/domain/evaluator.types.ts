@@ -35,8 +35,9 @@ export interface EvaluatorResponse {
 export interface AuthorizationEvaluator {
   /**
    * Resolves with the raw, unvalidated answer, or rejects with one of the errors below.
+   * `signal` aborts when the caller stops waiting; an adapter may use it to cancel.
    */
-  evaluate(request: EvaluatorRequest): Promise<unknown>;
+  evaluate(request: EvaluatorRequest, signal?: AbortSignal): Promise<unknown>;
 }
 
 /** The evaluator could not be reached or did not answer. */
