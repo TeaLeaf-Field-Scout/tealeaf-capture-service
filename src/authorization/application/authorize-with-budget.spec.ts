@@ -56,6 +56,15 @@ const deny = (denyReason?: string): Step => ({
   },
 });
 
+/** The timers of every harness of the current test: none may be left. */
+const pendingTimers: Set<() => void>[] = [];
+afterEach(() => {
+  const left = pendingTimers
+    .splice(0)
+    .reduce((n, timers) => n + timers.size, 0);
+  expect(left).toBe(0);
+});
+
 function harness(
   steps: Step[],
   config: AuthorizationBudgetConfig = PROVISIONAL_DEFAULTS,
@@ -63,6 +72,8 @@ function harness(
 ) {
   let now = START;
   const delays: number[] = [];
+  const timers = new Set<() => void>();
+  pendingTimers.push(timers);
   const evaluator = new SyntheticAuthorizationEvaluator((input, call) => {
     const step = steps[call - 1];
     if (!step) throw new Error('no step scripted');
@@ -84,6 +95,14 @@ function harness(
   const dependencies = {
     evaluator,
     clock: () => now,
+    monotonicClock: () => now - START,
+    // Never fires here: authorize-with-budget.deadline.spec.ts drives the timers.
+    scheduler: {
+      schedule: (callback: () => void) => {
+        timers.add(callback);
+        return () => void timers.delete(callback);
+      },
+    },
     delay: (retryNumber: number) => {
       delays.push(retryNumber);
       now += delayTakes;
@@ -255,8 +274,13 @@ describe('retry budget', () => {
     expectUnavailable(await h.once(), 1);
   });
 
-  it('uses an ALLOW that arrives exactly at the deadline', async () => {
+  it('does not use an ALLOW that arrives exactly at the deadline', async () => {
     const h = harness([{ takes: 5000 }]);
+    expectUnavailable(await h.once(), 1);
+  });
+
+  it('uses an ALLOW that arrives just before the deadline', async () => {
+    const h = harness([{ takes: 4999 }]);
     await expect(h.once()).resolves.toMatchObject({ outcome: 'allow' });
   });
 
