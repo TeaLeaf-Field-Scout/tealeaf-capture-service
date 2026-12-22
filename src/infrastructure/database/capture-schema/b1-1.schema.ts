@@ -3,20 +3,31 @@ import {
   bigint,
   boolean,
   check,
-  doublePrecision,
   foreignKey,
   index,
   integer,
-  jsonb,
-  numeric,
   pgTable,
   primaryKey,
-  smallint,
   text,
-  timestamp,
   unique,
   uuid,
+  type PgTableExtraConfigValue,
 } from 'drizzle-orm/pg-core';
+// Used only inside a table callback (lazily), so the import cycle with b1-3 is safe.
+import { observations } from './b1-3.schema';
+import {
+  CLAIM_KINDS,
+  CLIENT_UUID_V4_PATTERN,
+  IMAGE_STATUSES,
+  SHA256_PATTERN,
+  SUBMISSION_STATES,
+  inList,
+  matches,
+  scopeId,
+  timestamptz,
+  typedMetadataChecks,
+  typedMetadataColumns,
+} from './shared';
 
 /**
  * Capture B1.1 schema: generation fence, pending submissions, pending images, object key claims.
@@ -25,42 +36,6 @@ import {
  * (B2 does that). Only drizzle-kit reads it. The deferrable foreign keys, the triggers and the
  * privileges are custom SQL migrations (drizzle/0002_*, drizzle/0003_*).
  */
-
-// ---- Format rules, each defined once --------------------------------------------------------
-
-/** Lowercase canonical UUID v4 (client_id, client_image_id). */
-export const CLIENT_UUID_V4_PATTERN =
-  '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
-/** 64 lowercase hexadecimal characters. */
-export const SHA256_PATTERN = '^[0-9a-f]{64}$';
-
-export const SUBMISSION_STATES = [
-  'evidence_pending',
-  'quarantined',
-  'expired',
-  'finalized',
-] as const;
-export const IMAGE_STATUSES = [
-  'declared',
-  'validated',
-  'rejected',
-  'deleted',
-] as const;
-export const CLAIM_KINDS = ['evidence', 'deletion'] as const;
-
-/**
- * estate_id / division_id: type and format in ONE place (dependency ID-14, working assumption:
- * uuid). One later migration changes the column type of both tables; nothing else mentions it.
- * A uuid column already rejects every malformed value, so no extra format CHECK is needed.
- */
-const scopeId = (name: string) => uuid(name).notNull();
-
-export const inList = (values: readonly string[]) =>
-  sql.raw(values.map((v) => `'${v}'`).join(', '));
-export const matches = (column: unknown, pattern: string) =>
-  sql`${column} ~ ${sql.raw(`'${pattern}'`)}`;
-export const timestamptz = (name: string) =>
-  timestamp(name, { withTimezone: true, mode: 'date' });
 
 // ---- capture_generation_fence ---------------------------------------------------------------
 
@@ -84,7 +59,7 @@ export const captureGenerationFence = pgTable(
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
   },
-  (t) => [
+  (t): PgTableExtraConfigValue[] => [
     primaryKey({
       name: 'capture_generation_fence_pk',
       columns: [t.userId, t.resourceType, t.clientId],
@@ -96,6 +71,26 @@ export const captureGenerationFence = pgTable(
       t.generation,
     ),
     unique('capture_generation_fence_observation_id_uq').on(t.observationId),
+    // Target of the composite foreign key from observations: an observation carries the fence's pair.
+    unique('capture_generation_fence_scope_uq').on(
+      t.userId,
+      t.resourceType,
+      t.clientId,
+      t.estateId,
+      t.divisionId,
+    ),
+    // The fence can only point at the observation of the same submission (B1.3). Added NOT VALID when
+    // leftover test rows would violate it (see migration 0010).
+    foreignKey({
+      name: 'capture_generation_fence_observation_fk',
+      columns: [t.userId, t.resourceType, t.clientId, t.observationId],
+      foreignColumns: [
+        observations.userId,
+        observations.resourceType,
+        observations.clientId,
+        observations.id,
+      ],
+    }),
     check(
       'capture_generation_fence_client_id_ck',
       matches(t.clientId, CLIENT_UUID_V4_PATTERN),
@@ -136,21 +131,7 @@ export const pendingSubmissions = pgTable(
     state: text('state').notNull(),
     submissionVersion: integer('submission_version').notNull(),
     manifestVersion: integer('manifest_version').notNull(),
-    // Typed metadata columns (from the P0 DTO document). Ranges and enumerations the DTO document does
-    // not define are deliberately not constrained here (see docs/CAPTURE_B1_SCHEMA.md).
-    capturedAt: timestamptz('captured_at').notNull(),
-    // timestamptz drops the device offset: it is kept here (minutes east of UTC).
-    capturedAtUtcOffsetMinutes: smallint('captured_at_utc_offset_minutes').notNull(),
-    latitude: doublePrecision('latitude').notNull(),
-    longitude: doublePrecision('longitude').notNull(),
-    locationAccuracyMeters: numeric('location_accuracy_meters').notNull(),
-    locationSource: text('location_source').notNull(),
-    catalogVersion: text('catalog_version').notNull(),
-    suspectedDiseaseId: text('suspected_disease_id').notNull(),
-    severity: text('severity').notNull(),
-    symptomIds: text('symptom_ids').array().notNull(),
-    details: jsonb('details'), // opaque, never filtered
-    notes: text('notes'),
+    ...typedMetadataColumns(),
     expiresAt: timestamptz('expires_at').notNull(),
     lastActivityAt: timestamptz('last_activity_at').notNull(),
     quarantinedAt: timestamptz('quarantined_at'),
@@ -181,6 +162,7 @@ export const pendingSubmissions = pgTable(
         captureGenerationFence.generation,
       ],
     }),
+    ...typedMetadataChecks('pending_submissions', t),
     index('pending_submissions_expires_at_idx')
       .on(t.expiresAt)
       .where(sql`${t.state} in ('evidence_pending', 'quarantined')`),
@@ -200,42 +182,6 @@ export const pendingSubmissions = pgTable(
     check(
       'pending_submissions_manifest_version_ck',
       sql`${t.manifestVersion} >= 1`,
-    ),
-    check(
-      'pending_submissions_coordinates_finite_ck',
-      sql`${t.latitude} not in ('NaN', 'Infinity', '-Infinity') and ${t.longitude} not in ('NaN', 'Infinity', '-Infinity')`,
-    ),
-    check(
-      'pending_submissions_latitude_range_ck',
-      sql`${t.latitude} between -90 and 90`,
-    ),
-    check(
-      'pending_submissions_longitude_range_ck',
-      sql`${t.longitude} between -180 and 180`,
-    ),
-    check(
-      'pending_submissions_accuracy_ck',
-      sql`${t.locationAccuracyMeters} >= 0 and ${t.locationAccuracyMeters} not in ('NaN', 'Infinity')`,
-    ),
-    check(
-      'pending_submissions_location_source_ck',
-      sql`${t.locationSource} = 'device'`,
-    ),
-    check(
-      'pending_submissions_utc_offset_ck',
-      sql`${t.capturedAtUtcOffsetMinutes} between -840 and 840`,
-    ),
-    check(
-      'pending_submissions_symptom_ids_ck',
-      sql`array_position(${t.symptomIds}, null) is null`,
-    ),
-    check(
-      'pending_submissions_details_ck',
-      sql`${t.details} is null or jsonb_typeof(${t.details}) = 'object'`,
-    ),
-    check(
-      'pending_submissions_notes_ck',
-      sql`${t.notes} is null or char_length(${t.notes}) <= 500`,
     ),
   ],
 );

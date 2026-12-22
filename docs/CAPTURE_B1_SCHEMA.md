@@ -1,6 +1,6 @@
-# Capture database schema, slices B1.1 and B1.2
+# Capture database schema, slices B1.1, B1.2 and B1.3
 
-Status: B1.1 (fence, pending submissions, pending images, object key claims) and B1.2 (idempotency entries), of four slices. Nothing in the running
+Status: B1.1 (fence, pending submissions, pending images, object key claims) B1.2 (idempotency entries) and B1.3 (observations, revisions, observation images), of four slices. Nothing in the running
 application imports this schema yet (B2 does). `STORAGE_ENABLED` stays false and the Capture permissions stay disabled.
 
 ## Where things are
@@ -88,12 +88,61 @@ The behaviour suites run on `capture_test_db`; fence rows and claims can never b
 ids and leaves its fence rows and claims behind (pending rows and images are cleaned up). The migration suite resets the
 schema of the scratch database `capture_migration_test_db` on every test (empty-database apply, second apply, upgrade path).
 
-## Notes for B1.3 (observations; the table is not created here)
+## B1.3: observations, revisions, observation images
 
-Observations will carry the same typed columns as `pending_submissions`, with the same types and CHECKs: `captured_at`,
-`captured_at_utc_offset_minutes`, `latitude`, `longitude`, `location_accuracy_meters`, `location_source`,
-`catalog_version`, `suspected_disease_id`, `severity`, `symptom_ids`, `details`, `notes`. Define the constraints once and
-reuse them so the two tables cannot drift. The fence's `observation_id` foreign key is added in B1.3.
+Definitions in `capture-schema/b1-3.schema.ts`; the typed metadata columns and their CHECKs are defined once in
+`capture-schema/shared.ts` and used by both `pending_submissions` and `observations`, so they cannot drift.
+Migrations: `0010_b1_3_observations` (generated, two hand adaptations, see below), `0011_b1_3_triggers` (custom: the
+deferrable foreign key, trigger functions, triggers), `0012_b1_3_privileges` (custom).
+
+| Table | Key points |
+| --- | --- |
+| `observations` | internal uuid PK; `business_id` from the sequence `observations_business_id_seq` (unique, never MAX+1, gaps allowed); UNIQUE `(user_id, resource_type, client_id)`; `estate_id`, `division_id` (same uuid type as the fence); `state` = `evidence_complete`; `current_revision_id`, `revision_number` >= 1; the typed metadata of `pending_submissions`; `submitted_at`, `created_at`. Composite FK `(user_id, resource_type, client_id, estate_id, division_id)` to the fence. Indexes `(user_id, submitted_at DESC, id)` and `(estate_id, division_id)` |
+| `observation_revisions` | uuid PK; own `business_id` sequence; UNIQUE `(observation_id, revision_number)`; FK to observations; `applied_at`; `snapshot` jsonb (object, 64 KiB provisional guard). Append-only |
+| `observation_images` | uuid PK; own `business_id` sequence; UNIQUE `(observation_id, client_image_id)`; `object_key` UNIQUE; composite FK to the observation's owner and to the claim `(object_key, user_id, resource_type, client_id, client_image_id, generation)`; the claim must be a finalized evidence claim (trigger); `content_type`, `size_bytes` > 0, `sha256`. Immutable |
+
+`observations.current_revision_id` references the revision table with a DEFERRABLE INITIALLY DEFERRED foreign key (the
+observation and revision 1 are inserted in one transaction). The fence's `observation_id` now has a composite foreign key
+`(user_id, resource_type, client_id, observation_id)` to observations (and `observations_owner_id_uq` is its target).
+
+### Trigger rules added in B1.3
+
+- Observations: born at `revision_number` 1; DELETE and TRUNCATE refused; UPDATE may change only `current_revision_id` and
+  `revision_number`, together, `revision_number` forward by exactly one; every other column is immutable. A deferred
+  constraint trigger checks at COMMIT that the pointed revision belongs to the observation and carries its `revision_number`,
+  so a pointer cannot move without a matching revision in the same transaction.
+- Revisions: INSERT only (UPDATE, DELETE, TRUNCATE refused); the number must be the next one (consecutive, starting at 1).
+- Images: the claim must be `kind = 'evidence'` and `finalized`; UPDATE, DELETE, TRUNCATE refused.
+- No revision-creating code exists in B1 (revisions are P1). The tests that insert revision 2 only prove that the door stays
+  open and is guarded. An unreferenced revision with the next number may be inserted ahead of the pointer move: the schema does not
+  forbid it.
+
+### Privileges added in B1.3
+
+Runtime role: INSERT and SELECT on the three tables; UPDATE only of `observations(current_revision_id, revision_number)`;
+USAGE on the three business-id sequences; no DELETE, no TRUNCATE, no DDL. Read-only role: SELECT. Provisioning was not changed.
+
+### Decisions to know
+
+- `pending_submissions.details` had no size guard; B1.3 adds `pending_submissions_details_size_ck` (64 KiB, provisional,
+  `pg_column_size`) so both tables carry the same guard. All jsonb columns use the one constant `PROVISIONAL_JSONB_MAX_BYTES`.
+- `observations.created_at` was added (audit convention; immutable). There is no `updated_at`: nothing may update the row.
+- Migration `0010` was adapted by hand in two ways: the fence UNIQUE needed by `observations_fence_scope_fk` was moved
+  before the tables, and the fence to observations foreign key is added **NOT VALID** when leftover fence rows would violate
+  it (a finalized-looking row whose `observation_id` points at no observation, such as test rows of earlier runs), and fully
+  validated otherwise. Either way it checks every new and updated row. Fence rows are never deleted or rewritten.
+- The index uses `DESC NULLS LAST` as Drizzle emits it; the column is NOT NULL, so no row is affected, but a query that wants
+  to use the index for ordering should say `ORDER BY submitted_at DESC NULLS LAST`.
+- One photo appears in a pending image and, after finalize, in an observation image with the same object key and claim: that is how
+  finalize works. What the schema guarantees is that a key serves one observation image, belongs to one owner and image id (claim
+  foreign key), and can be attached only when its claim is finalized evidence.
+
+### B1.3 tests
+
+`capture-b1-3-observations.integration-spec.ts` (constraints, images and claims, immutability, restart of a finalized submission,
+privileges as the runtime role), `capture-b1-3-finalize.integration-spec.ts` (the finalize transaction as raw SQL in
+`support/finalize-sql.ts`, lock order 0 to 5, count mismatch, old epoch, lost lease, concurrent finalizes), and the extended
+migration, schema and privileges suites (upgrade from the B1.2 head with leftover rows).
 
 ## Open items (not decided here)
 
@@ -106,6 +155,5 @@ reuse them so the two tables cannot drift. The fence's `observation_id` foreign 
 - `retain_until` is immutable (not asked for; a retention that could be pushed later would defeat the cleanup).
 - `expired_at` is not tied by a trigger to the pending row's `expires_at`: the sweep supplies the value.
 - Adding NOT NULL columns to `pending_submissions` fails if the table holds rows; B1.1 is unmerged, so none exist.
-- Waits for B1.3: the foreign key from `observation_id` to observations, finalized-claim checks against observation images,
-  observation and revision immutability. Waits for B2: lock-order tests of the real operations (B1.2 proves the statement shapes and a shared helper with
+- Waits for B1.4: quarantine records, backup and restore. Waits for B2: lock-order tests of the real operations (B1.2 proves the statement shapes and a shared helper with
   pg_locks and row-lock probes, not code that does not exist yet) and race tests for create/restart/sweep.

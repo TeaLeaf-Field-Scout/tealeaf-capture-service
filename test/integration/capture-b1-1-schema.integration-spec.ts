@@ -25,6 +25,7 @@ import {
   sha256Of,
   whereParams,
   type Owner,
+  seedObservation,
 } from './support/capture-db';
 
 const suite = integrationEnabled ? describe : describe.skip;
@@ -83,7 +84,10 @@ suite('Capture B1.1 schema (capture_test_db)', () => {
     const o = await newFence();
     if (state === 'quarantined') await setState(o, state);
     if (state === 'expired') await setState(o, state, `, expired_at = '${EXPIRY_TIME}'`);
-    if (state === 'finalized') await setState(o, 'finalized', ', observation_id = gen_random_uuid()');
+    if (state === 'finalized') {
+      const { observationId } = await seedObservation(runtime, o);
+      await setState(o, 'finalized', `, observation_id = '${observationId}'`);
+    }
     return o;
   };
 
@@ -114,12 +118,12 @@ suite('Capture B1.1 schema (capture_test_db)', () => {
       );
     });
 
-    it('TRUNCATE is refused by the BEFORE TRUNCATE trigger (migration role, all four tables listed)', async () => {
+    it('TRUNCATE is refused by the BEFORE TRUNCATE trigger (migration role, every referencing table listed)', async () => {
       const o = await newFence();
       // All four tables are listed so the foreign-key check passes and only the trigger can refuse.
       await expectRule(
         migrator.query(
-          'TRUNCATE capture_generation_fence, pending_submissions, pending_images, object_key_claims',
+          'TRUNCATE capture_generation_fence, pending_submissions, pending_images, object_key_claims, observations, observation_revisions, observation_images',
         ),
         'fence_truncate_forbidden',
       );
@@ -192,14 +196,15 @@ suite('Capture B1.1 schema (capture_test_db)', () => {
 
     it('sets observation_id once, only together with last_state finalized', async () => {
       const o = await newFence();
-      await expectRule(updateFence(o, 'observation_id = $4', [randomUUID()]), 'fence_observation_requires_finalized');
-      await updateFence(o, `last_state = 'finalized', observation_id = $4`, [randomUUID()]);
+      const { observationId } = await seedObservation(runtime, o);
+      await expectRule(updateFence(o, 'observation_id = $4', [observationId]), 'fence_observation_requires_finalized');
+      await updateFence(o, `last_state = 'finalized', observation_id = $4`, [observationId]);
       expect((await fenceOf(runtime, o)).last_state).toBe('finalized');
     });
 
     it('after observation_id is set: no UPDATE of any column, no unsetting, no generation change', async () => {
       const o = await fenceInState('finalized');
-      await expectRule(updateFence(o, 'observation_id = $4', [randomUUID()]), 'fence_finalized_immutable');
+      await expectRule(updateFence(o, 'observation_id = $4', [(await fenceOf(runtime, o)).observation_id]), 'fence_finalized_immutable');
       await expectRule(updateFence(o, 'observation_id = NULL'), 'fence_finalized_immutable');
       await expectRule(updateFence(o, 'last_manifest_version = 9'), 'fence_finalized_immutable');
       await expectRule(updateFence(o, 'generation = 2'), 'fence_finalized_immutable');
@@ -242,8 +247,9 @@ suite('Capture B1.1 schema (capture_test_db)', () => {
           'fence_expired_at_requires_expiry_change',
         );
         const f = await newFence();
+        const { observationId } = await seedObservation(runtime, f);
         await expectRule(
-          updateFence(f, `last_state = 'finalized', observation_id = gen_random_uuid(), expired_at = now()`),
+          updateFence(f, `last_state = 'finalized', observation_id = '${observationId}', expired_at = now()`),
           'fence_expired_at_requires_expiry_change',
         );
       });
@@ -323,12 +329,21 @@ suite('Capture B1.1 schema (capture_test_db)', () => {
       });
     });
 
-    it('observation_id is unique across fence rows', async () => {
-      const shared = randomUUID();
+    it('observation_id is unique across fence rows, and can only be the observation of the same submission (real FK)', async () => {
       const a = await newFence();
       const b = await newFence();
-      await updateFence(a, `last_state = 'finalized', observation_id = $4`, [shared]);
-      await expectCode(updateFence(b, `last_state = 'finalized', observation_id = $4`, [shared]), '23505');
+      const { observationId } = await seedObservation(runtime, a);
+      await updateFence(a, `last_state = 'finalized', observation_id = $4`, [observationId]);
+      // b cannot take a's observation: the composite foreign key carries b's own identity, and the unique constraint fires first.
+      await expectCode(updateFence(b, `last_state = 'finalized', observation_id = $4`, [observationId]), '23505');
+      // An observation of a third submission (not yet in the fence row) is refused by the foreign key.
+      const c = await newFence();
+      const d = await newFence();
+      const dObs = await seedObservation(runtime, d);
+      await expectCode(updateFence(c, `last_state = 'finalized', observation_id = $4`, [dObs.observationId]), '23503');
+      // A random id that points at no observation is refused as well.
+      const e = await newFence();
+      await expectCode(updateFence(e, `last_state = 'finalized', observation_id = $4`, [randomUUID()]), '23503');
     });
 
     it.each([
@@ -346,8 +361,11 @@ suite('Capture B1.1 schema (capture_test_db)', () => {
       ['finalized', 'expired', false],
     ])('fence last_state %s -> %s permitted: %s', async (from, to, permitted) => {
       const o = await fenceInState(from);
+      // A finalized fence row already has its observation: the BEFORE trigger refuses before the foreign key looks.
+      const observationId =
+        to !== 'finalized' ? undefined : from === 'finalized' ? randomUUID() : (await seedObservation(runtime, o)).observationId;
       const extra =
-        to === 'finalized' ? ', observation_id = gen_random_uuid()' : to === 'expired' ? `, expired_at = '${EXPIRY_TIME}'` : '';
+        to === 'finalized' ? `, observation_id = '${observationId}'` : to === 'expired' ? `, expired_at = '${EXPIRY_TIME}'` : '';
       const attempt = setState(o, to, extra);
       if (permitted) {
         await attempt;
