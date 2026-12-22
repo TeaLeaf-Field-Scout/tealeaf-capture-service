@@ -1,0 +1,773 @@
+{
+  "id": "0790ae83-7cb1-413b-b2ab-7b44565c9320",
+  "prevId": "e1a4ade8-6238-4187-995d-7f3c28eafddc",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.fixture_healthcheck": {
+      "name": "fixture_healthcheck",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.capture_generation_fence": {
+      "name": "capture_generation_fence",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "resource_type": {
+          "name": "resource_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_state": {
+          "name": "last_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "estate_id": {
+          "name": "estate_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "division_id": {
+          "name": "division_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_submission_version": {
+          "name": "last_submission_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_manifest_version": {
+          "name": "last_manifest_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "observation_id": {
+          "name": "observation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "capture_generation_fence_pk": {
+          "name": "capture_generation_fence_pk",
+          "columns": [
+            "user_id",
+            "resource_type",
+            "client_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "capture_generation_fence_key_generation_uq": {
+          "name": "capture_generation_fence_key_generation_uq",
+          "columns": [
+            "user_id",
+            "resource_type",
+            "client_id",
+            "generation"
+          ],
+          "nullsNotDistinct": false
+        },
+        "capture_generation_fence_observation_id_uq": {
+          "name": "capture_generation_fence_observation_id_uq",
+          "columns": [
+            "observation_id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "capture_generation_fence_client_id_ck": {
+          "name": "capture_generation_fence_client_id_ck",
+          "value": "\"capture_generation_fence\".\"client_id\" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'"
+        },
+        "capture_generation_fence_generation_ck": {
+          "name": "capture_generation_fence_generation_ck",
+          "value": "\"capture_generation_fence\".\"generation\" >= 1"
+        },
+        "capture_generation_fence_last_state_ck": {
+          "name": "capture_generation_fence_last_state_ck",
+          "value": "\"capture_generation_fence\".\"last_state\" in ('evidence_pending', 'quarantined', 'expired', 'finalized')"
+        },
+        "capture_generation_fence_submission_version_ck": {
+          "name": "capture_generation_fence_submission_version_ck",
+          "value": "\"capture_generation_fence\".\"last_submission_version\" >= 1"
+        },
+        "capture_generation_fence_manifest_version_ck": {
+          "name": "capture_generation_fence_manifest_version_ck",
+          "value": "\"capture_generation_fence\".\"last_manifest_version\" >= 1"
+        },
+        "capture_generation_fence_finalized_observation_ck": {
+          "name": "capture_generation_fence_finalized_observation_ck",
+          "value": "(\"capture_generation_fence\".\"last_state\" = 'finalized') = (\"capture_generation_fence\".\"observation_id\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.object_key_claims": {
+      "name": "object_key_claims",
+      "schema": "",
+      "columns": {
+        "object_key": {
+          "name": "object_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "resource_type": {
+          "name": "resource_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_image_id": {
+          "name": "client_image_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "finalized": {
+          "name": "finalized",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "reappeared": {
+          "name": "reappeared",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "confirmed_absent": {
+          "name": "confirmed_absent",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "object_key_claims_deletion_idx": {
+          "name": "object_key_claims_deletion_idx",
+          "columns": [
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "finalized",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "\"object_key_claims\".\"kind\" = 'deletion'",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "object_key_claims_pk": {
+          "name": "object_key_claims_pk",
+          "columns": [
+            "object_key"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "object_key_claims_owner_uq": {
+          "name": "object_key_claims_owner_uq",
+          "columns": [
+            "object_key",
+            "user_id",
+            "resource_type",
+            "client_id",
+            "client_image_id",
+            "generation"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "object_key_claims_client_id_ck": {
+          "name": "object_key_claims_client_id_ck",
+          "value": "\"object_key_claims\".\"client_id\" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'"
+        },
+        "object_key_claims_client_image_id_ck": {
+          "name": "object_key_claims_client_image_id_ck",
+          "value": "\"object_key_claims\".\"client_image_id\" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'"
+        },
+        "object_key_claims_generation_ck": {
+          "name": "object_key_claims_generation_ck",
+          "value": "\"object_key_claims\".\"generation\" >= 1"
+        },
+        "object_key_claims_kind_ck": {
+          "name": "object_key_claims_kind_ck",
+          "value": "\"object_key_claims\".\"kind\" in ('evidence', 'deletion')"
+        },
+        "object_key_claims_finalized_evidence_ck": {
+          "name": "object_key_claims_finalized_evidence_ck",
+          "value": "not \"object_key_claims\".\"finalized\" or \"object_key_claims\".\"kind\" = 'evidence'"
+        },
+        "object_key_claims_reappeared_ck": {
+          "name": "object_key_claims_reappeared_ck",
+          "value": "\"object_key_claims\".\"reappeared\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pending_images": {
+      "name": "pending_images",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "resource_type": {
+          "name": "resource_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_image_id": {
+          "name": "client_image_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "manifest_version": {
+          "name": "manifest_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content_type": {
+          "name": "content_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "size_bytes": {
+          "name": "size_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "object_key": {
+          "name": "object_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "validated_at": {
+          "name": "validated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "pending_images_pending_fk": {
+          "name": "pending_images_pending_fk",
+          "tableFrom": "pending_images",
+          "columnsFrom": [
+            "user_id",
+            "resource_type",
+            "client_id",
+            "generation"
+          ],
+          "tableTo": "pending_submissions",
+          "columnsTo": [
+            "user_id",
+            "resource_type",
+            "client_id",
+            "generation"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        },
+        "pending_images_claim_fk": {
+          "name": "pending_images_claim_fk",
+          "tableFrom": "pending_images",
+          "columnsFrom": [
+            "object_key",
+            "user_id",
+            "resource_type",
+            "client_id",
+            "client_image_id",
+            "generation"
+          ],
+          "tableTo": "object_key_claims",
+          "columnsTo": [
+            "object_key",
+            "user_id",
+            "resource_type",
+            "client_id",
+            "client_image_id",
+            "generation"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "pending_images_pk": {
+          "name": "pending_images_pk",
+          "columns": [
+            "user_id",
+            "resource_type",
+            "client_id",
+            "client_image_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "pending_images_object_key_uq": {
+          "name": "pending_images_object_key_uq",
+          "columns": [
+            "object_key"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "pending_images_client_id_ck": {
+          "name": "pending_images_client_id_ck",
+          "value": "\"pending_images\".\"client_id\" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'"
+        },
+        "pending_images_client_image_id_ck": {
+          "name": "pending_images_client_image_id_ck",
+          "value": "\"pending_images\".\"client_image_id\" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'"
+        },
+        "pending_images_generation_ck": {
+          "name": "pending_images_generation_ck",
+          "value": "\"pending_images\".\"generation\" >= 1"
+        },
+        "pending_images_manifest_version_ck": {
+          "name": "pending_images_manifest_version_ck",
+          "value": "\"pending_images\".\"manifest_version\" >= 1"
+        },
+        "pending_images_status_ck": {
+          "name": "pending_images_status_ck",
+          "value": "\"pending_images\".\"status\" in ('declared', 'validated', 'rejected', 'deleted')"
+        },
+        "pending_images_size_bytes_ck": {
+          "name": "pending_images_size_bytes_ck",
+          "value": "\"pending_images\".\"size_bytes\" > 0"
+        },
+        "pending_images_sha256_ck": {
+          "name": "pending_images_sha256_ck",
+          "value": "\"pending_images\".\"sha256\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pending_submissions": {
+      "name": "pending_submissions",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "resource_type": {
+          "name": "resource_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "submission_version": {
+          "name": "submission_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "manifest_version": {
+          "name": "manifest_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "captured_at": {
+          "name": "captured_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "latitude": {
+          "name": "latitude",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "longitude": {
+          "name": "longitude",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "catalog_version": {
+          "name": "catalog_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "suspected_disease_id": {
+          "name": "suspected_disease_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "severity": {
+          "name": "severity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "symptom_ids": {
+          "name": "symptom_ids",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "details": {
+          "name": "details",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_activity_at": {
+          "name": "last_activity_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quarantined_at": {
+          "name": "quarantined_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "pending_submissions_expires_at_idx": {
+          "name": "pending_submissions_expires_at_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "\"pending_submissions\".\"state\" in ('evidence_pending', 'quarantined')",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "pending_submissions_fence_fk": {
+          "name": "pending_submissions_fence_fk",
+          "tableFrom": "pending_submissions",
+          "columnsFrom": [
+            "user_id",
+            "resource_type",
+            "client_id",
+            "generation"
+          ],
+          "tableTo": "capture_generation_fence",
+          "columnsTo": [
+            "user_id",
+            "resource_type",
+            "client_id",
+            "generation"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "pending_submissions_pk": {
+          "name": "pending_submissions_pk",
+          "columns": [
+            "user_id",
+            "resource_type",
+            "client_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "pending_submissions_key_generation_uq": {
+          "name": "pending_submissions_key_generation_uq",
+          "columns": [
+            "user_id",
+            "resource_type",
+            "client_id",
+            "generation"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "pending_submissions_client_id_ck": {
+          "name": "pending_submissions_client_id_ck",
+          "value": "\"pending_submissions\".\"client_id\" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'"
+        },
+        "pending_submissions_generation_ck": {
+          "name": "pending_submissions_generation_ck",
+          "value": "\"pending_submissions\".\"generation\" >= 1"
+        },
+        "pending_submissions_state_ck": {
+          "name": "pending_submissions_state_ck",
+          "value": "\"pending_submissions\".\"state\" in ('evidence_pending', 'quarantined', 'expired', 'finalized')"
+        },
+        "pending_submissions_submission_version_ck": {
+          "name": "pending_submissions_submission_version_ck",
+          "value": "\"pending_submissions\".\"submission_version\" >= 1"
+        },
+        "pending_submissions_manifest_version_ck": {
+          "name": "pending_submissions_manifest_version_ck",
+          "value": "\"pending_submissions\".\"manifest_version\" >= 1"
+        },
+        "pending_submissions_coordinates_finite_ck": {
+          "name": "pending_submissions_coordinates_finite_ck",
+          "value": "\"pending_submissions\".\"latitude\" not in ('NaN', 'Infinity', '-Infinity') and \"pending_submissions\".\"longitude\" not in ('NaN', 'Infinity', '-Infinity')"
+        },
+        "pending_submissions_symptom_ids_ck": {
+          "name": "pending_submissions_symptom_ids_ck",
+          "value": "array_position(\"pending_submissions\".\"symptom_ids\", null) is null"
+        },
+        "pending_submissions_details_ck": {
+          "name": "pending_submissions_details_ck",
+          "value": "\"pending_submissions\".\"details\" is null or jsonb_typeof(\"pending_submissions\".\"details\") = 'object'"
+        },
+        "pending_submissions_notes_ck": {
+          "name": "pending_submissions_notes_ck",
+          "value": "\"pending_submissions\".\"notes\" is null or char_length(\"pending_submissions\".\"notes\") <= 500"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "views": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

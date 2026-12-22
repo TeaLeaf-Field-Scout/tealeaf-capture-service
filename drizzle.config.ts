@@ -11,7 +11,10 @@ if (!url) {
 
 export default defineConfig({
   dialect: 'postgresql',
-  schema: './src/infrastructure/database/schema/index.ts',
+  schema: [
+    './src/infrastructure/database/schema/index.ts',
+    './src/infrastructure/database/capture-schema/index.ts',
+  ],
   out: './drizzle',
   dbCredentials: { url },
 });

@@ -1,0 +1,113 @@
+CREATE TABLE "capture_generation_fence" (
+	"user_id" text NOT NULL,
+	"resource_type" text NOT NULL,
+	"client_id" text NOT NULL,
+	"generation" integer NOT NULL,
+	"last_state" text NOT NULL,
+	"estate_id" uuid NOT NULL,
+	"division_id" uuid NOT NULL,
+	"last_submission_version" integer NOT NULL,
+	"last_manifest_version" integer NOT NULL,
+	"observation_id" uuid,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "capture_generation_fence_pk" PRIMARY KEY("user_id","resource_type","client_id"),
+	CONSTRAINT "capture_generation_fence_key_generation_uq" UNIQUE("user_id","resource_type","client_id","generation"),
+	CONSTRAINT "capture_generation_fence_observation_id_uq" UNIQUE("observation_id"),
+	CONSTRAINT "capture_generation_fence_client_id_ck" CHECK ("capture_generation_fence"."client_id" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
+	CONSTRAINT "capture_generation_fence_generation_ck" CHECK ("capture_generation_fence"."generation" >= 1),
+	CONSTRAINT "capture_generation_fence_last_state_ck" CHECK ("capture_generation_fence"."last_state" in ('evidence_pending', 'quarantined', 'expired', 'finalized')),
+	CONSTRAINT "capture_generation_fence_submission_version_ck" CHECK ("capture_generation_fence"."last_submission_version" >= 1),
+	CONSTRAINT "capture_generation_fence_manifest_version_ck" CHECK ("capture_generation_fence"."last_manifest_version" >= 1),
+	CONSTRAINT "capture_generation_fence_finalized_observation_ck" CHECK (("capture_generation_fence"."last_state" = 'finalized') = ("capture_generation_fence"."observation_id" is not null))
+);
+--> statement-breakpoint
+CREATE TABLE "object_key_claims" (
+	"object_key" text NOT NULL,
+	"user_id" text NOT NULL,
+	"resource_type" text NOT NULL,
+	"client_id" text NOT NULL,
+	"client_image_id" text NOT NULL,
+	"generation" integer NOT NULL,
+	"kind" text NOT NULL,
+	"finalized" boolean DEFAULT false NOT NULL,
+	"reappeared" integer DEFAULT 0 NOT NULL,
+	"confirmed_absent" boolean DEFAULT false NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "object_key_claims_pk" PRIMARY KEY("object_key"),
+	CONSTRAINT "object_key_claims_owner_uq" UNIQUE("object_key","user_id","resource_type","client_id","client_image_id","generation"),
+	CONSTRAINT "object_key_claims_client_id_ck" CHECK ("object_key_claims"."client_id" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
+	CONSTRAINT "object_key_claims_client_image_id_ck" CHECK ("object_key_claims"."client_image_id" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
+	CONSTRAINT "object_key_claims_generation_ck" CHECK ("object_key_claims"."generation" >= 1),
+	CONSTRAINT "object_key_claims_kind_ck" CHECK ("object_key_claims"."kind" in ('evidence', 'deletion')),
+	CONSTRAINT "object_key_claims_finalized_evidence_ck" CHECK (not "object_key_claims"."finalized" or "object_key_claims"."kind" = 'evidence'),
+	CONSTRAINT "object_key_claims_reappeared_ck" CHECK ("object_key_claims"."reappeared" >= 0)
+);
+--> statement-breakpoint
+CREATE TABLE "pending_images" (
+	"user_id" text NOT NULL,
+	"resource_type" text NOT NULL,
+	"client_id" text NOT NULL,
+	"client_image_id" text NOT NULL,
+	"generation" integer NOT NULL,
+	"manifest_version" integer NOT NULL,
+	"status" text NOT NULL,
+	"content_type" text NOT NULL,
+	"size_bytes" bigint NOT NULL,
+	"sha256" text NOT NULL,
+	"object_key" text,
+	"validated_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "pending_images_pk" PRIMARY KEY("user_id","resource_type","client_id","client_image_id"),
+	CONSTRAINT "pending_images_object_key_uq" UNIQUE("object_key"),
+	CONSTRAINT "pending_images_client_id_ck" CHECK ("pending_images"."client_id" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
+	CONSTRAINT "pending_images_client_image_id_ck" CHECK ("pending_images"."client_image_id" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
+	CONSTRAINT "pending_images_generation_ck" CHECK ("pending_images"."generation" >= 1),
+	CONSTRAINT "pending_images_manifest_version_ck" CHECK ("pending_images"."manifest_version" >= 1),
+	CONSTRAINT "pending_images_status_ck" CHECK ("pending_images"."status" in ('declared', 'validated', 'rejected', 'deleted')),
+	CONSTRAINT "pending_images_size_bytes_ck" CHECK ("pending_images"."size_bytes" > 0),
+	CONSTRAINT "pending_images_sha256_ck" CHECK ("pending_images"."sha256" ~ '^[0-9a-f]{64}$')
+);
+--> statement-breakpoint
+CREATE TABLE "pending_submissions" (
+	"user_id" text NOT NULL,
+	"resource_type" text NOT NULL,
+	"client_id" text NOT NULL,
+	"generation" integer NOT NULL,
+	"state" text NOT NULL,
+	"submission_version" integer NOT NULL,
+	"manifest_version" integer NOT NULL,
+	"captured_at" timestamp with time zone NOT NULL,
+	"latitude" double precision NOT NULL,
+	"longitude" double precision NOT NULL,
+	"catalog_version" text NOT NULL,
+	"suspected_disease_id" text NOT NULL,
+	"severity" text NOT NULL,
+	"symptom_ids" text[] NOT NULL,
+	"details" jsonb,
+	"notes" text,
+	"expires_at" timestamp with time zone NOT NULL,
+	"last_activity_at" timestamp with time zone NOT NULL,
+	"quarantined_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "pending_submissions_pk" PRIMARY KEY("user_id","resource_type","client_id"),
+	CONSTRAINT "pending_submissions_key_generation_uq" UNIQUE("user_id","resource_type","client_id","generation"),
+	CONSTRAINT "pending_submissions_client_id_ck" CHECK ("pending_submissions"."client_id" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
+	CONSTRAINT "pending_submissions_generation_ck" CHECK ("pending_submissions"."generation" >= 1),
+	CONSTRAINT "pending_submissions_state_ck" CHECK ("pending_submissions"."state" in ('evidence_pending', 'quarantined', 'expired', 'finalized')),
+	CONSTRAINT "pending_submissions_submission_version_ck" CHECK ("pending_submissions"."submission_version" >= 1),
+	CONSTRAINT "pending_submissions_manifest_version_ck" CHECK ("pending_submissions"."manifest_version" >= 1),
+	CONSTRAINT "pending_submissions_coordinates_finite_ck" CHECK ("pending_submissions"."latitude" not in ('NaN', 'Infinity', '-Infinity') and "pending_submissions"."longitude" not in ('NaN', 'Infinity', '-Infinity')),
+	CONSTRAINT "pending_submissions_symptom_ids_ck" CHECK (array_position("pending_submissions"."symptom_ids", null) is null),
+	CONSTRAINT "pending_submissions_details_ck" CHECK ("pending_submissions"."details" is null or jsonb_typeof("pending_submissions"."details") = 'object'),
+	CONSTRAINT "pending_submissions_notes_ck" CHECK ("pending_submissions"."notes" is null or char_length("pending_submissions"."notes") <= 500)
+);
+--> statement-breakpoint
+ALTER TABLE "pending_images" ADD CONSTRAINT "pending_images_pending_fk" FOREIGN KEY ("user_id","resource_type","client_id","generation") REFERENCES "public"."pending_submissions"("user_id","resource_type","client_id","generation") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "pending_images" ADD CONSTRAINT "pending_images_claim_fk" FOREIGN KEY ("object_key","user_id","resource_type","client_id","client_image_id","generation") REFERENCES "public"."object_key_claims"("object_key","user_id","resource_type","client_id","client_image_id","generation") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "pending_submissions" ADD CONSTRAINT "pending_submissions_fence_fk" FOREIGN KEY ("user_id","resource_type","client_id","generation") REFERENCES "public"."capture_generation_fence"("user_id","resource_type","client_id","generation") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "object_key_claims_deletion_idx" ON "object_key_claims" USING btree ("kind","finalized") WHERE "object_key_claims"."kind" = 'deletion';--> statement-breakpoint
+CREATE INDEX "pending_submissions_expires_at_idx" ON "pending_submissions" USING btree ("expires_at") WHERE "pending_submissions"."state" in ('evidence_pending', 'quarantined');
