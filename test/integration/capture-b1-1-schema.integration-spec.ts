@@ -29,6 +29,9 @@ import {
 
 const suite = integrationEnabled ? describe : describe.skip;
 
+/** The pending row's expires_at at the moment it expired (synthetic). */
+const EXPIRY_TIME = '2027-01-05T00:00:00Z';
+
 /**
  * B1.1 schema behaviour against real PostgreSQL 17. All statements run as the application role
  * (capture_runtime) unless a test says "as the migration role": that is how the trigger rules are
@@ -78,7 +81,8 @@ suite('Capture B1.1 schema (capture_test_db)', () => {
   /** A fence row brought to `state` through permitted updates only. */
   const fenceInState = async (state: string) => {
     const o = await newFence();
-    if (state === 'quarantined' || state === 'expired') await setState(o, state);
+    if (state === 'quarantined') await setState(o, state);
+    if (state === 'expired') await setState(o, state, `, expired_at = '${EXPIRY_TIME}'`);
     if (state === 'finalized') await setState(o, 'finalized', ', observation_id = gen_random_uuid()');
     return o;
   };
@@ -244,9 +248,25 @@ suite('Capture B1.1 schema (capture_test_db)', () => {
         );
       });
 
-      it('refuses to set it later when the row is already expired without it', async () => {
-        const o = await fenceInState('expired');
-        await expectRule(updateFence(o, 'expired_at = now()'), 'fence_expired_at_requires_expiry_change');
+      it('holds the pending row expiry time (the value of expires_at when it expired), not the time of the sweep', async () => {
+        const o = await fenceInState('evidence_pending');
+        await expireWithTime(o, 'last_state = $4, expired_at = $5', ['expired', EXPIRY_TIME]);
+        expect((await expiredAtOf(o))?.toISOString()).toBe('2027-01-05T00:00:00.000Z');
+      });
+
+      it('is required when expired: a change to expired without it is refused (table CHECK)', async () => {
+        const o = await newFence();
+        await expectCode(setState(o, 'expired'), '23514');
+        expect((await fenceOf(runtime, o)).last_state).toBe('evidence_pending');
+        const q = await fenceInState('quarantined');
+        await expectCode(setState(q, 'expired'), '23514');
+      });
+
+      it('cannot be set on an already expired row that somehow lacks it, and a new expired row cannot be inserted', async () => {
+        await expectRule(
+          insertRow(runtime, 'capture_generation_fence', fenceRow(newOwner(), { last_state: 'expired' })),
+          'fence_initial_row_invalid',
+        );
       });
 
       it('is set only once: never changed or cleared afterwards', async () => {
@@ -293,10 +313,13 @@ suite('Capture B1.1 schema (capture_test_db)', () => {
         expect(await expiredAtOf(o)).toBeInstanceOf(Date);
       });
 
-      it('a restart from an expired row without expired_at (null) is allowed too', async () => {
-        const o = await fenceInState('expired');
-        await updateFence(o, `generation = 2, last_state = 'evidence_pending'`);
-        expect((await fenceOf(runtime, o)).generation).toBe(2);
+      it('the CHECK is enforced for new and updated rows even though old rows were not validated', async () => {
+        const { rows } = await migrator.query(
+          `SELECT convalidated FROM pg_constraint WHERE conname = 'capture_generation_fence_expired_at_required_ck'`,
+        );
+        expect(rows).toHaveLength(1); // validated or NOT VALID depending on leftover rows; both enforce new writes
+        const o = await newFence();
+        await expectCode(setState(o, 'expired'), '23514');
       });
     });
 
@@ -323,7 +346,9 @@ suite('Capture B1.1 schema (capture_test_db)', () => {
       ['finalized', 'expired', false],
     ])('fence last_state %s -> %s permitted: %s', async (from, to, permitted) => {
       const o = await fenceInState(from);
-      const attempt = setState(o, to, to === 'finalized' ? ', observation_id = gen_random_uuid()' : '');
+      const extra =
+        to === 'finalized' ? ', observation_id = gen_random_uuid()' : to === 'expired' ? `, expired_at = '${EXPIRY_TIME}'` : '';
+      const attempt = setState(o, to, extra);
       if (permitted) {
         await attempt;
         expect((await fenceOf(runtime, o)).last_state).toBe(to);

@@ -33,7 +33,7 @@ export function requireEnv(name: string): string {
 
 /** A pool whose connected database is checked first: refuses to run anywhere else. */
 export async function openPool(url: string, expectedDatabase: string, expectedUser: string): Promise<Pool> {
-  const pool = new Pool({ connectionString: url, max: 4 });
+  const pool = new Pool({ connectionString: url, max: 8 });
   const { rows } = await pool.query('SELECT current_database() AS db, current_user AS who');
   if (rows[0].db !== expectedDatabase || rows[0].who !== expectedUser) {
     await pool.end();
@@ -232,7 +232,7 @@ export async function cleanPending(runtime: Pool): Promise<void> {
 
 /** A deterministic text description of everything the B1 migrations create. */
 export async function schemaSnapshot(pool: Pool): Promise<string> {
-  const tables = `('capture_generation_fence','pending_submissions','pending_images','object_key_claims','fixture_healthcheck')`;
+  const tables = `('capture_generation_fence','pending_submissions','pending_images','object_key_claims','idempotency_entries','fixture_healthcheck')`;
   const queries: Record<string, string> = {
     columns: `SELECT table_name, column_name, data_type, is_nullable, column_default
                 FROM information_schema.columns
