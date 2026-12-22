@@ -79,7 +79,7 @@ export const observations = pgTable(
       columns: [t.currentRevisionId],
       foreignColumns: [observationRevisions.id],
     }),
-    index('observations_user_submitted_idx').on(t.userId, t.submittedAt.desc(), t.id),
+    index('observations_user_submitted_idx').on(t.userId, t.submittedAt.desc().nullsFirst(), t.id),
     index('observations_scope_idx').on(t.estateId, t.divisionId),
     check('observations_client_id_ck', matches(t.clientId, CLIENT_UUID_V4_PATTERN)),
     check('observations_state_ck', sql`${t.state} = 'evidence_complete'`),

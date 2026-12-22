@@ -112,6 +112,8 @@ jobs:
           DATABASE_URL: postgresql://capture_runtime:${{ env.CI_RUNTIME_PASSWORD }}@127.0.0.1:5432/capture_test_db
           # The B1 migration tests apply migrations as the migrator role (capture_test_db and the scratch database).
           TEST_MIGRATOR_DATABASE_URL: postgresql://capture_migrator:${{ env.CI_MIGRATOR_PASSWORD }}@127.0.0.1:5432/capture_test_db
+          # The backup and restore test runs pg_dump and pg_restore inside this container through docker exec.
+          BACKUP_PG_CONTAINER: capture-pg
 
       - name: Stop PostgreSQL
         if: always()

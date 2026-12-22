@@ -17,6 +17,8 @@ import {
   pendingRow,
   requireEnv,
   schemaSnapshot,
+  SCRATCH_LOCK_KEY,
+  resetScratchSchema,
   seedObservation,
   sha256Of,
   urlForDatabase,
@@ -26,10 +28,9 @@ const suite = integrationEnabled ? describe : describe.skip;
 
 /** The last migration of slice B1.1. Later slices add their own constants and extend the upgrade test. */
 const B1_1_HEAD = '0006_b1_1_expired_at_rules_and_grants'; // head of the merged B1.1 (upgrade starting point for B1.2)
+const B1_3_HEAD = '0012_b1_3_privileges'; // head of the merged B1.3 (upgrade starting point for B1.4)
 const B1_2_HEAD = '0009_b1_2_idempotency_triggers_and_grants'; // head of the merged B1.2 (upgrade starting point for B1.3)
 const B1_1_FIRST_HEAD = '0003_b1_1_privileges'; // the first B1.1 pull request, before the follow-up migrations
-/** Advisory lock key serialising runs on the scratch database (arbitrary constant). */
-const SCRATCH_LOCK_KEY = 4_200_011;
 const B1_1_TAGS = [
   '0000_flowery_mariko_yashida',
   '0001_b1_1_tables',
@@ -43,7 +44,9 @@ const B1_1_TAGS = [
   B1_2_HEAD,
   '0010_b1_3_observations',
   '0011_b1_3_triggers',
-  '0012_b1_3_privileges',
+  B1_3_HEAD,
+  '0013_b1_4_quarantine_records',
+  '0014_b1_4_quarantine_triggers_and_privileges',
 ];
 
 /**
@@ -77,11 +80,7 @@ suite('Capture migrations (capture_migration_test_db)', () => {
     await migrator?.end();
   });
 
-  const reset = async () => {
-    await migrator.query('DROP SCHEMA IF EXISTS drizzle CASCADE');
-    await migrator.query('DROP SCHEMA IF EXISTS public CASCADE');
-    await migrator.query('CREATE SCHEMA public');
-  };
+  const reset = () => resetScratchSchema(migrator);
   const appliedCount = async () =>
     (await migrator.query('SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations')).rows[0].n as number;
 
@@ -107,6 +106,7 @@ suite('Capture migrations (capture_migration_test_db)', () => {
       'observations',
       'pending_images',
       'pending_submissions',
+      'quarantine_records',
     ]);
   });
 
@@ -174,6 +174,9 @@ suite('Capture migrations (capture_migration_test_db)', () => {
       'pending_submissions_a_before_insert',
       'pending_submissions_b_before_update',
       'pending_submissions_manifest_ct',
+      'quarantine_records_a_no_update',
+      'quarantine_records_b_before_delete',
+      'quarantine_records_c_no_truncate',
     ]);
     const { rows: deferrableTriggers } = await migrator.query(
       `SELECT tgname FROM pg_trigger WHERE tgconstraint <> 0 AND tgdeferrable AND tginitdeferred
@@ -233,6 +236,9 @@ suite('Capture migrations (capture_migration_test_db)', () => {
         'stored_status', 'stored_body', 'resulting_generation', 'resulting_submission_version',
         'resulting_manifest_version', 'retain_until', 'created_at',
       ]),
+    );
+    expect(await columns('quarantine_records')).toEqual(
+      sorted(['user_id', 'client_id', 'sha256', 'generation', 'quarantined_at', 'files_delete_after', 'record_delete_after']),
     );
     expect(await columns('observations')).toEqual(
       sorted([
@@ -393,6 +399,33 @@ suite('Capture migrations (capture_migration_test_db)', () => {
       await reset();
       await applyMigrations(migrator);
       expect((await schemaSnapshot(migrator)).replace(/ NOT VALID/g, '')).toBe(upgraded);
+    });
+
+    it('upgrades from the B1.3 head with existing observations to the B1.4 head (index fixed, quarantine added)', async () => {
+      await applyMigrationsUpTo(migrator, B1_3_HEAD);
+      expect(await appliedCount()).toBe(journalTags().indexOf(B1_3_HEAD) + 1);
+      const o = newOwner();
+      await insertRow(migrator, 'capture_generation_fence', fenceRow(o));
+      const ids = await seedObservation(migrator, o);
+      await migrator.query(
+        `UPDATE capture_generation_fence SET last_state = 'finalized', observation_id = $4
+          WHERE user_id = $1 AND resource_type = $2 AND client_id = $3`,
+        [o.userId, o.resourceType, o.clientId, ids.observationId],
+      );
+      const before = (await migrator.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'observations_user_submitted_idx'`)).rows[0].indexdef;
+      expect(before).toContain('DESC NULLS LAST');
+
+      await applyMigrations(migrator);
+      expect(await appliedCount()).toBe(journalTags().length);
+      expect(await countRows(migrator, 'observations', o)).toBe(1);
+      expect(await countRows(migrator, 'capture_generation_fence', o)).toBe(1);
+      const after = (await migrator.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'observations_user_submitted_idx'`)).rows[0].indexdef;
+      expect(after).toContain('(user_id, submitted_at DESC, id)');
+      expect(after).not.toContain('NULLS');
+      const upgraded = await schemaSnapshot(migrator);
+      await reset();
+      await applyMigrations(migrator);
+      expect(await schemaSnapshot(migrator)).toBe(upgraded);
     });
 
     it('a fresh database gets the fence -> observations foreign key fully validated', async () => {

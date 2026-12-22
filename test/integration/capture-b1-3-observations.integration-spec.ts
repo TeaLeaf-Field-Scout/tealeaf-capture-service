@@ -170,7 +170,7 @@ suite('Capture B1.3 observations (capture_test_db)', () => {
       );
       expect(rows.map((r) => r.indexname)).toEqual(['observations_scope_idx', 'observations_user_submitted_idx']);
       expect(rows[0].indexdef).toContain('(estate_id, division_id)');
-      expect(rows[1].indexdef).toContain('(user_id, submitted_at DESC NULLS LAST, id)');
+      expect(rows[1].indexdef).toContain('(user_id, submitted_at DESC, id)');
     });
   });
 
