@@ -18,6 +18,9 @@ export interface CaptureStoreConfig {
    * P0; the same value is checked on the phone and on the server). PROVISIONAL: not hard-coded in the endpoints.
    */
   photoLimits: { min: number; max: number };
+  /** Quarantined photo files: 30 days from quarantine; the hash record: 90 days (proposed, pending security validation). */
+  quarantineFilesRetentionMs: number;
+  quarantineRecordRetentionMs: number;
   /** Reservation leases: 30 s for JSON writes, 120 s for uploads (accepted for isolated design and testing). */
   leaseMs: { json: number; upload: number };
 }
@@ -28,5 +31,7 @@ export const DEFAULT_STORE_CONFIG: Readonly<CaptureStoreConfig> = Object.freeze(
   lockTimeoutMs: 5000,
   idempotencyRetentionMs: 14 * 24 * 60 * 60 * 1000,
   photoLimits: Object.freeze({ min: 1, max: 1 }),
+  quarantineFilesRetentionMs: 30 * 24 * 60 * 60 * 1000,
+  quarantineRecordRetentionMs: 90 * 24 * 60 * 60 * 1000,
   leaseMs: Object.freeze({ json: 30_000, upload: 120_000 }),
 });

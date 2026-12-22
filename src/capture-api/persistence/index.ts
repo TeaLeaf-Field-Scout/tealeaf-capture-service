@@ -5,6 +5,7 @@ export * from './repositories/pg-quarantine.repository';
 export * from './repositories/ports';
 export * from './store.config';
 export * from './submission-store';
+export * from './upload-store';
 export * from './transaction/lock-order';
 export * from './transaction/transaction-boundary';
 export * from './transaction/transaction-context';

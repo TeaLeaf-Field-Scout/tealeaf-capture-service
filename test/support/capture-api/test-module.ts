@@ -50,6 +50,9 @@ export interface CaptureTestOptions {
    * real PgStoredPairResolver and the test-only IdempotencyProbeController is added.
    */
   persistence?: CaptureApiPorts['persistence'];
+  /** The object-storage port (route 3 exists only when both a database and a storage are given). */
+  storage?: CaptureApiPorts['storage'];
+  upload?: CaptureApiPorts['upload'];
 }
 
 /**
@@ -79,6 +82,8 @@ export async function createCaptureTestApp(options: CaptureTestOptions = {}): Pr
           : storedPairs,
         runtime,
         persistence: options.persistence,
+        ...(options.storage ? { storage: options.storage } : {}),
+        ...(options.upload ? { upload: options.upload } : {}),
       }),
     ],
     // With a database the module serves the real route 1 (PUT pending-submissions/:clientId), so the stub of that
