@@ -3,3 +3,4 @@
 export * from './b1-1.schema';
 export * from './b1-2.schema';
 export * from './b1-3.schema';
+export * from './b1-4.schema';

@@ -1,6 +1,6 @@
-# Capture database schema, slices B1.1, B1.2 and B1.3
+# Capture database schema, slices B1.1 to B1.4
 
-Status: B1.1 (fence, pending submissions, pending images, object key claims) B1.2 (idempotency entries) and B1.3 (observations, revisions, observation images), of four slices. Nothing in the running
+Status: B1.1 (fence, pending submissions, pending images, object key claims) B1.2 (idempotency entries) B1.3 (observations, revisions, observation images) and B1.4 (Capture photo quarantine), the four slices of B1. Nothing in the running
 application imports this schema yet (B2 does). `STORAGE_ENABLED` stays false and the Capture permissions stay disabled.
 
 ## Where things are
@@ -144,6 +144,29 @@ privileges as the runtime role), `capture-b1-3-finalize.integration-spec.ts` (th
 `support/finalize-sql.ts`, lock order 0 to 5, count mismatch, old epoch, lost lease, concurrent finalizes), and the extended
 migration, schema and privileges suites (upgrade from the B1.2 head with leftover rows).
 
+## B1.4: Capture photo quarantine, index fix, backup and restore
+
+"Capture photo quarantine" (`quarantine_records`) is not Review's quarantine. Definition in `capture-schema/b1-4.schema.ts`;
+migrations `0013_b1_4_quarantine_records` (generated; also the index fix) and `0014_b1_4_quarantine_triggers_and_privileges`
+(custom).
+
+- Key `(user_id, client_id, sha256)`; `client_id` lowercase uuid v4; `sha256` 64 lowercase hex; `generation` >= 1;
+  `quarantined_at`, `files_delete_after`, `record_delete_after` not null; CHECK `files_delete_after > quarantined_at` and
+  `record_delete_after >= files_delete_after`. The 30-day and 90-day periods are set by the application and **not** enforced by
+  the database. No foreign key to the fence (no `resource_type` in the key; B2 decides).
+- Append-only: UPDATE and TRUNCATE refused; DELETE only when `record_delete_after < clock_timestamp()`. Runtime role: INSERT,
+  SELECT, DELETE (trigger-limited), no UPDATE, no TRUNCATE. Read-only role: SELECT.
+- Index fix (0013): `observations_user_submitted_idx` is recreated as plain `(user_id, submitted_at DESC, id)`, so queries do not
+  need `NULLS LAST`.
+- Restart (case A and B) and the expire sweep are written as raw SQL shapes in `test/integration/support/restart-sql.ts`, with
+  races between create, restart and sweep. **Application rule, not a schema guarantee:** nothing in the database forces a sweep to
+  mark the fence `expired` before deleting a pending row (restart and cleanup legitimately delete pending rows); B2 and B5 must
+  use the documented shape. The schema also does not tie `expired_at` to the pending row's `expires_at`.
+- Backup and restore test (`capture-b1-4-backup-restore.integration-spec.ts`): pg_dump and pg_restore through `docker exec`
+  in the PostgreSQL container (`BACKUP_PG_CONTAINER`, default the local compose container), dump written to the OS temp folder and
+  deleted, restored into the scratch database after the existing reset helper. It skips with a message when the container is
+  unreachable; CI sets the variable to its service container.
+
 ## Open items (not decided here)
 
 - Ranges and enumerations the P0 DTO document does not define are not constrained: `severity` values, `catalog_version`
@@ -155,5 +178,5 @@ migration, schema and privileges suites (upgrade from the B1.2 head with leftove
 - `retain_until` is immutable (not asked for; a retention that could be pushed later would defeat the cleanup).
 - `expired_at` is not tied by a trigger to the pending row's `expires_at`: the sweep supplies the value.
 - Adding NOT NULL columns to `pending_submissions` fails if the table holds rows; B1.1 is unmerged, so none exist.
-- Waits for B1.4: quarantine records, backup and restore. Waits for B2: lock-order tests of the real operations (B1.2 proves the statement shapes and a shared helper with
+- Waits for B2: lock-order tests of the real operations (B1.2 proves the statement shapes and a shared helper with
   pg_locks and row-lock probes, not code that does not exist yet) and race tests for create/restart/sweep.

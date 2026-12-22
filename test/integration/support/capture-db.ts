@@ -12,6 +12,16 @@ loadEnv({ quiet: true });
 /** Integration tests run only with an explicit opt-in (npm run test:integration). */
 export const integrationEnabled = process.env.RUN_INTEGRATION_TESTS === 'true';
 
+/** Advisory lock key serialising runs on the scratch database (arbitrary constant). */
+export const SCRATCH_LOCK_KEY = 4_200_011;
+
+/** The existing scratch-database reset: schemas only, the database itself is never dropped. */
+export async function resetScratchSchema(migrator: Pool): Promise<void> {
+  await migrator.query('DROP SCHEMA IF EXISTS drizzle CASCADE');
+  await migrator.query('DROP SCHEMA IF EXISTS public CASCADE');
+  await migrator.query('CREATE SCHEMA public');
+}
+
 export const TEST_DB = 'capture_test_db';
 export const SCRATCH_DB = 'capture_migration_test_db';
 export const MIGRATIONS_FOLDER = resolve(__dirname, '../../../drizzle');
@@ -308,7 +318,7 @@ export async function cleanPending(runtime: Pool): Promise<void> {
 
 /** A deterministic text description of everything the B1 migrations create. */
 export async function schemaSnapshot(pool: Pool): Promise<string> {
-  const tables = `('capture_generation_fence','pending_submissions','pending_images','object_key_claims','idempotency_entries','observations','observation_revisions','observation_images','fixture_healthcheck')`;
+  const tables = `('capture_generation_fence','pending_submissions','pending_images','object_key_claims','idempotency_entries','observations','observation_revisions','observation_images','quarantine_records','fixture_healthcheck')`;
   const queries: Record<string, string> = {
     columns: `SELECT table_name, column_name, data_type, is_nullable, column_default
                 FROM information_schema.columns
