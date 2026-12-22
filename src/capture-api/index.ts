@@ -6,6 +6,7 @@ export * from './pipeline/capture-api-exception.filter';
 export * from './pipeline/capture-pipeline.guard';
 export * from './pipeline/capture-route.decorator';
 export * from './pipeline/deadline';
+export * from './pipeline/idempotency-step';
 export * from './pipeline/parse-request';
 export * from './pipeline/real-time';
 export * from './pipeline/request-context';

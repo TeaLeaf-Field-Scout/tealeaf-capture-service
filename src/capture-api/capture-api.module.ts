@@ -17,6 +17,12 @@ import {
   type StoredPairResolver,
 } from './capture-api.tokens';
 import { CAPTURE_DB, CAPTURE_STORE_CONFIG, type CaptureDb } from './persistence/db.port';
+import {
+  IDEMPOTENCY_REPOSITORY,
+  PgIdempotencyRepository,
+} from './persistence/idempotency/idempotency.repository';
+import { IdempotencyService } from './persistence/idempotency/idempotency.service';
+import { IdempotentUnitOfWork } from './persistence/idempotency/idempotent-unit-of-work';
 import { PgStoredPairResolver } from './persistence/pg-stored-pair-resolver';
 import { DEFAULT_STORE_CONFIG, type CaptureStoreConfig } from './persistence/store.config';
 import { SubmissionStore } from './persistence/submission-store';
@@ -61,11 +67,17 @@ const guardEvaluator = (inner: AuthorizationEvaluator): AuthorizationEvaluator =
 export class CaptureApiModule implements NestModule {
   static forRoot(ports: CaptureApiPorts): DynamicModule {
     const storeConfig = { ...DEFAULT_STORE_CONFIG, ...ports.persistence?.config };
-    const persistence = ports.persistence
+    const runner = ports.persistence ? new TransactionRunner(ports.persistence.db, storeConfig) : undefined;
+    const idempotencyRepo = ports.persistence ? new PgIdempotencyRepository(ports.persistence.db, storeConfig) : undefined;
+    const idempotencyService = idempotencyRepo ? new IdempotencyService(idempotencyRepo, storeConfig) : undefined;
+    const persistence = ports.persistence && runner && idempotencyRepo && idempotencyService
       ? [
           { provide: CAPTURE_DB, useValue: ports.persistence.db },
           { provide: CAPTURE_STORE_CONFIG, useValue: storeConfig },
-          { provide: TransactionRunner, useValue: new TransactionRunner(ports.persistence.db, storeConfig) },
+          { provide: TransactionRunner, useValue: runner },
+          { provide: IDEMPOTENCY_REPOSITORY, useValue: idempotencyRepo },
+          { provide: IdempotencyService, useValue: idempotencyService },
+          { provide: IdempotentUnitOfWork, useValue: new IdempotentUnitOfWork(runner, idempotencyRepo, idempotencyService) },
           { provide: SubmissionStore, useValue: new SubmissionStore(undefined, storeConfig) },
           { provide: PgStoredPairResolver, useValue: new PgStoredPairResolver(ports.persistence.db, storeConfig) },
         ]
