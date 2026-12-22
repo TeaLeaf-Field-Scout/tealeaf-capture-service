@@ -210,6 +210,82 @@ export async function seedImageWithClaim(
   return objectKey;
 }
 
+export const observationRow = (
+  o: Owner,
+  ids: { observationId: string; revisionId: string },
+  over: Row = {},
+): Row => ({
+  id: ids.observationId,
+  ...ownerColumns(o),
+  estate_id: ESTATE_ID,
+  division_id: DIVISION_ID,
+  state: 'evidence_complete',
+  current_revision_id: ids.revisionId,
+  revision_number: 1,
+  captured_at: '2026-12-20T16:41:05+05:30',
+  captured_at_utc_offset_minutes: 330,
+  latitude: 6.9271,
+  longitude: 79.8612,
+  location_accuracy_meters: 8.5,
+  location_source: 'device',
+  catalog_version: 'synthetic-catalog',
+  suspected_disease_id: 'synthetic-disease',
+  severity: 'synthetic-severity',
+  symptom_ids: ['synthetic-symptom-1'],
+  details: null,
+  notes: null,
+  submitted_at: '2026-12-21T00:00:00Z',
+  ...over,
+});
+
+export const revisionRow = (
+  observationId: string,
+  revisionId: string,
+  revisionNumber: number,
+  over: Row = {},
+): Row => ({
+  id: revisionId,
+  observation_id: observationId,
+  revision_number: revisionNumber,
+  applied_at: '2026-12-21T00:00:00Z',
+  snapshot: JSON.stringify({ synthetic: true, revision: revisionNumber }),
+  ...over,
+});
+
+export interface SeededObservation {
+  observationId: string;
+  revisionId: string;
+}
+
+/**
+ * Observation + revision 1 in one transaction (each references the other, the pointer FK is deferred).
+ * The fence row must exist. Test code only: no revision-creating code exists in the product.
+ */
+export async function seedObservation(
+  pool: Pool,
+  o: Owner,
+  over: Row = {},
+): Promise<SeededObservation> {
+  const ids = { observationId: randomUUID(), revisionId: randomUUID() };
+  await inTx(pool, async (c) => {
+    await insertRow(c, 'observations', observationRow(o, ids, over));
+    await insertRow(c, 'observation_revisions', revisionRow(ids.observationId, ids.revisionId, 1));
+  });
+  return ids;
+}
+
+/** Fence row of a new owner brought to `finalized` through a real observation (the foreign key is real). */
+export async function seedFinalized(pool: Pool, o: Owner): Promise<SeededObservation> {
+  await insertRow(pool, 'capture_generation_fence', fenceRow(o));
+  const ids = await seedObservation(pool, o);
+  await pool.query(
+    `UPDATE capture_generation_fence SET last_state = 'finalized', observation_id = $4
+      WHERE user_id = $1 AND resource_type = $2 AND client_id = $3`,
+    [o.userId, o.resourceType, o.clientId, ids.observationId],
+  );
+  return ids;
+}
+
 const where = (first = 1) =>
   `user_id = $${first} AND resource_type = $${first + 1} AND client_id = $${first + 2}`;
 export const whereParams = (o: Owner): string[] => [o.userId, o.resourceType, o.clientId];
@@ -232,7 +308,7 @@ export async function cleanPending(runtime: Pool): Promise<void> {
 
 /** A deterministic text description of everything the B1 migrations create. */
 export async function schemaSnapshot(pool: Pool): Promise<string> {
-  const tables = `('capture_generation_fence','pending_submissions','pending_images','object_key_claims','idempotency_entries','fixture_healthcheck')`;
+  const tables = `('capture_generation_fence','pending_submissions','pending_images','object_key_claims','idempotency_entries','observations','observation_revisions','observation_images','fixture_healthcheck')`;
   const queries: Record<string, string> = {
     columns: `SELECT table_name, column_name, data_type, is_nullable, column_default
                 FROM information_schema.columns

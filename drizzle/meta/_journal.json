@@ -71,6 +71,27 @@
       "when": 1797921685743,
       "tag": "0009_b1_2_idempotency_triggers_and_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797923239702,
+      "tag": "0010_b1_3_observations",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797923240702,
+      "tag": "0011_b1_3_triggers",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797923241702,
+      "tag": "0012_b1_3_privileges",
+      "breakpoints": true
     }
   ]
 }

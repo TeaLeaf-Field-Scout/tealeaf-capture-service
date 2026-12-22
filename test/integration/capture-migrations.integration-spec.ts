@@ -17,6 +17,7 @@ import {
   pendingRow,
   requireEnv,
   schemaSnapshot,
+  seedObservation,
   sha256Of,
   urlForDatabase,
 } from './support/capture-db';
@@ -25,7 +26,7 @@ const suite = integrationEnabled ? describe : describe.skip;
 
 /** The last migration of slice B1.1. Later slices add their own constants and extend the upgrade test. */
 const B1_1_HEAD = '0006_b1_1_expired_at_rules_and_grants'; // head of the merged B1.1 (upgrade starting point for B1.2)
-const B1_2_HEAD = '0009_b1_2_idempotency_triggers_and_grants';
+const B1_2_HEAD = '0009_b1_2_idempotency_triggers_and_grants'; // head of the merged B1.2 (upgrade starting point for B1.3)
 const B1_1_FIRST_HEAD = '0003_b1_1_privileges'; // the first B1.1 pull request, before the follow-up migrations
 /** Advisory lock key serialising runs on the scratch database (arbitrary constant). */
 const SCRATCH_LOCK_KEY = 4_200_011;
@@ -40,6 +41,9 @@ const B1_1_TAGS = [
   '0007_b1_1_expired_at_is_expiry_time',
   '0008_b1_2_idempotency_entries',
   B1_2_HEAD,
+  '0010_b1_3_observations',
+  '0011_b1_3_triggers',
+  '0012_b1_3_privileges',
 ];
 
 /**
@@ -98,6 +102,9 @@ suite('Capture migrations (capture_migration_test_db)', () => {
       'fixture_healthcheck',
       'idempotency_entries',
       'object_key_claims',
+      'observation_images',
+      'observation_revisions',
+      'observations',
       'pending_images',
       'pending_submissions',
     ]);
@@ -118,15 +125,24 @@ suite('Capture migrations (capture_migration_test_db)', () => {
       `SELECT conname, condeferrable, condeferred, confdeltype FROM pg_constraint
         WHERE contype = 'f' AND connamespace = 'public'::regnamespace ORDER BY conname`,
     );
-    expect(fks).toEqual([
-      { conname: 'pending_images_claim_fk', condeferrable: false, condeferred: false, confdeltype: 'a' },
-      { conname: 'pending_images_pending_fk', condeferrable: true, condeferred: true, confdeltype: 'c' },
-      { conname: 'pending_submissions_fence_fk', condeferrable: true, condeferred: true, confdeltype: 'a' },
-    ]);
+    const byName = (a: { conname: string }, b: { conname: string }) => a.conname.localeCompare(b.conname);
+    expect([...fks].sort(byName)).toEqual(
+      [
+        { conname: 'capture_generation_fence_observation_fk', condeferrable: false, condeferred: false, confdeltype: 'a' },
+        { conname: 'observation_images_claim_fk', condeferrable: false, condeferred: false, confdeltype: 'a' },
+        { conname: 'observation_images_observation_fk', condeferrable: false, condeferred: false, confdeltype: 'a' },
+        { conname: 'observation_revisions_observation_fk', condeferrable: false, condeferred: false, confdeltype: 'a' },
+        { conname: 'observations_current_revision_fk', condeferrable: true, condeferred: true, confdeltype: 'a' },
+        { conname: 'observations_fence_scope_fk', condeferrable: false, condeferred: false, confdeltype: 'a' },
+        { conname: 'pending_images_claim_fk', condeferrable: false, condeferred: false, confdeltype: 'a' },
+        { conname: 'pending_images_pending_fk', condeferrable: true, condeferred: true, confdeltype: 'c' },
+        { conname: 'pending_submissions_fence_fk', condeferrable: true, condeferred: true, confdeltype: 'a' },
+      ].sort(byName),
+    );
     const { rows: triggers } = await migrator.query(
       `SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgrelid::regclass::text <> 'fixture_healthcheck' ORDER BY 1`,
     );
-    expect(triggers.map((t) => t.tgname)).toEqual([
+    expect(triggers.map((t) => t.tgname as string).sort()).toEqual([
       'capture_generation_fence_a_before_insert',
       'capture_generation_fence_b_before_update',
       'capture_generation_fence_c_no_delete',
@@ -138,6 +154,19 @@ suite('Capture migrations (capture_migration_test_db)', () => {
       'object_key_claims_a_before_insert',
       'object_key_claims_b_before_update',
       'object_key_claims_c_before_delete',
+      'observation_images_a_before_insert',
+      'observation_images_b_no_update',
+      'observation_images_c_no_delete',
+      'observation_images_d_no_truncate',
+      'observation_revisions_a_before_insert',
+      'observation_revisions_b_no_update',
+      'observation_revisions_c_no_delete',
+      'observation_revisions_d_no_truncate',
+      'observations_a_before_insert',
+      'observations_b_before_update',
+      'observations_c_no_delete',
+      'observations_d_no_truncate',
+      'observations_pointer_ct',
       'pending_images_a_before_insert',
       'pending_images_b_before_update',
       'pending_images_discard_claim_ct',
@@ -150,7 +179,8 @@ suite('Capture migrations (capture_migration_test_db)', () => {
       `SELECT tgname FROM pg_trigger WHERE tgconstraint <> 0 AND tgdeferrable AND tginitdeferred
           AND tgname LIKE '%\\_ct' ORDER BY 1`,
     );
-    expect(deferrableTriggers.map((t) => t.tgname)).toEqual([
+    expect(deferrableTriggers.map((t) => t.tgname as string).sort()).toEqual([
+      'observations_pointer_ct',
       'pending_images_discard_claim_ct',
       'pending_images_manifest_ct',
       'pending_submissions_manifest_ct',
@@ -204,11 +234,38 @@ suite('Capture migrations (capture_migration_test_db)', () => {
         'resulting_manifest_version', 'retain_until', 'created_at',
       ]),
     );
-    // observation_id has no foreign key yet: it arrives in B1.3
-    const { rows } = await migrator.query(
-      `SELECT 1 FROM pg_constraint WHERE contype = 'f' AND conrelid = 'capture_generation_fence'::regclass`,
+    expect(await columns('observations')).toEqual(
+      sorted([
+        'id', 'business_id', 'user_id', 'resource_type', 'client_id', 'estate_id', 'division_id', 'state',
+        'current_revision_id', 'revision_number',
+        'captured_at', 'captured_at_utc_offset_minutes', 'latitude', 'longitude', 'location_accuracy_meters', 'location_source', 'catalog_version', 'suspected_disease_id', 'severity',
+        'symptom_ids', 'details', 'notes', 'submitted_at', 'created_at',
+      ]),
     );
-    expect(rows).toHaveLength(0);
+    expect(await columns('observation_revisions')).toEqual(
+      sorted(['id', 'business_id', 'observation_id', 'revision_number', 'applied_at', 'snapshot']),
+    );
+    expect(await columns('observation_images')).toEqual(
+      sorted([
+        'id', 'business_id', 'observation_id', 'user_id', 'resource_type', 'client_id', 'client_image_id', 'generation',
+        'object_key', 'content_type', 'size_bytes', 'sha256', 'created_at',
+      ]),
+    );
+    // observation_id now has its foreign key (B1.3), composite with the owner
+    const { rows } = await migrator.query(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'capture_generation_fence_observation_fk'`,
+    );
+    expect(rows[0].def).toContain('REFERENCES observations(user_id, resource_type, client_id, id)');
+    // the typed metadata of observations equals pending_submissions (same names, types, nullability)
+    const { rows: diff } = await migrator.query(
+      `SELECT column_name, data_type, is_nullable FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'observations'
+          AND column_name IN ('captured_at','captured_at_utc_offset_minutes','latitude','longitude','location_accuracy_meters','location_source','catalog_version','suspected_disease_id','severity','symptom_ids','details','notes')
+       EXCEPT
+       SELECT column_name, data_type, is_nullable FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'pending_submissions'`,
+    );
+    expect(diff).toEqual([]);
   });
 
   describe('upgrade path (B1.1 first, then the later migrations on top)', () => {
@@ -287,6 +344,63 @@ suite('Capture migrations (capture_migration_test_db)', () => {
         client_id: o.clientId,
         retain_until: '2099-01-15T00:00:00Z',
       });
+    });
+
+    it('upgrades from the B1.2 head with existing rows (including finalized-looking fence rows) to the B1.3 head', async () => {
+      await applyMigrationsUpTo(migrator, B1_2_HEAD);
+      expect(await appliedCount()).toBe(journalTags().indexOf(B1_2_HEAD) + 1);
+      const o = await seedB1_1Rows();
+      const idemKey = randomUUID();
+      await insertRow(migrator, 'idempotency_entries', {
+        user_id: o.userId, operation: 'create', idempotency_key: idemKey, fingerprint: sha256Of('b13'), state: 'reserved',
+        owner_epoch: 1, lease_until: '2099-01-01T00:00:00Z', client_id: o.clientId, retain_until: '2099-01-15T00:00:00Z',
+      });
+      // a finalized-looking fence row whose observation_id points at no observation (only a B1.2 database can hold one)
+      const legacy = newOwner();
+      await insertRow(migrator, 'capture_generation_fence', fenceRow(legacy));
+      await migrator.query(
+        `UPDATE capture_generation_fence SET last_state = 'finalized', observation_id = $4
+          WHERE user_id = $1 AND resource_type = $2 AND client_id = $3`,
+        [legacy.userId, legacy.resourceType, legacy.clientId, randomUUID()],
+      );
+
+      await applyMigrations(migrator);
+      expect(await appliedCount()).toBe(journalTags().length);
+      // nothing existing was deleted or rewritten
+      for (const table of ['capture_generation_fence', 'pending_submissions', 'pending_images', 'object_key_claims']) {
+        expect(await countRows(migrator, table, o)).toBe(1);
+      }
+      expect(await countRows(migrator, 'capture_generation_fence', legacy)).toBe(1);
+      expect((await migrator.query('SELECT count(*)::int AS n FROM idempotency_entries')).rows[0].n).toBe(1);
+      // the legacy row made the new foreign key NOT VALID: unvalidated, but it binds every new and updated row
+      const { rows } = await migrator.query(
+        `SELECT convalidated FROM pg_constraint WHERE conname = 'capture_generation_fence_observation_fk'`,
+      );
+      expect(rows).toEqual([{ convalidated: false }]);
+      const fresh = newOwner();
+      await insertRow(migrator, 'capture_generation_fence', fenceRow(fresh));
+      await expect(
+        migrator.query(
+          `UPDATE capture_generation_fence SET last_state = 'finalized', observation_id = $4
+            WHERE user_id = $1 AND resource_type = $2 AND client_id = $3`,
+          [fresh.userId, fresh.resourceType, fresh.clientId, randomUUID()],
+        ),
+      ).rejects.toMatchObject({ code: '23503' });
+      // the new tables work on top of the upgraded data
+      await seedObservation(migrator, o);
+      // and the schema equals a fresh apply, apart from the (data dependent) NOT VALID flag
+      const upgraded = (await schemaSnapshot(migrator)).replace(/ NOT VALID/g, '');
+      await reset();
+      await applyMigrations(migrator);
+      expect((await schemaSnapshot(migrator)).replace(/ NOT VALID/g, '')).toBe(upgraded);
+    });
+
+    it('a fresh database gets the fence -> observations foreign key fully validated', async () => {
+      await applyMigrations(migrator);
+      const { rows } = await migrator.query(
+        `SELECT convalidated FROM pg_constraint WHERE conname = 'capture_generation_fence_observation_fk'`,
+      );
+      expect(rows).toEqual([{ convalidated: true }]);
     });
 
     it('a fresh database gets the expired_at CHECK fully validated', async () => {

@@ -14,7 +14,7 @@ import {
   SHA256_PATTERN,
   inList,
   matches,
-} from './b1-1.schema';
+} from './shared';
 
 /**
  * Capture B1.2: idempotency_entries (lock 0 of the lock order). Not imported by the running application.

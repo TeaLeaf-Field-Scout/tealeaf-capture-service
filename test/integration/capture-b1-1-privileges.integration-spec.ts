@@ -302,13 +302,15 @@ suite('Capture B1.1 privileges (application role capture_runtime)', () => {
       }
     });
 
-    it('jsonb is allowed only in pending_submissions.details and idempotency_entries.stored_body (so far)', async () => {
+    it('jsonb is allowed only in the listed columns (opaque payloads and snapshots)', async () => {
       const { rows } = await migrator.query(
         `SELECT table_name, column_name FROM information_schema.columns
           WHERE table_schema = 'public' AND data_type = 'jsonb' ORDER BY 1, 2`,
       );
       expect(rows).toEqual([
         { table_name: 'idempotency_entries', column_name: 'stored_body' },
+        { table_name: 'observation_revisions', column_name: 'snapshot' },
+        { table_name: 'observations', column_name: 'details' },
         { table_name: 'pending_submissions', column_name: 'details' },
       ]);
     });
