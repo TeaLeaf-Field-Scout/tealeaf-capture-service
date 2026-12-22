@@ -32,6 +32,9 @@ import { DEFAULT_UPLOAD_CONFIG, type UploadConfig } from './upload/upload.config
 import { UploadController } from './upload/upload.controller';
 import { UploadService } from './upload/upload.service';
 import { PgUploadImageReader, UploadStore } from './persistence/upload-store';
+import { FinalizeStore } from './persistence/finalize-store';
+import { FinalizeController } from './finalize/finalize.controller';
+import { FinalizeService } from './finalize/finalize.service';
 import { assertNoTransactionOpen, guardPort } from './persistence/transaction/transaction-boundary';
 import { PendingSubmissionsController } from './pending-submissions/pending-submissions.controller';
 import { PendingSubmissionsService } from './pending-submissions/pending-submissions.service';
@@ -119,6 +122,9 @@ export class CaptureApiModule implements NestModule {
           runtime,
         )
       : undefined;
+    const route4 = ports.persistence && idempotencyService && unit
+      ? new FinalizeService(idempotencyService, unit, new FinalizeStore(undefined, storeConfig), storeConfig, runtime)
+      : undefined;
     const persistence = ports.persistence && runner && idempotencyRepo && idempotencyService
       ? [
           { provide: CAPTURE_DB, useValue: ports.persistence.db },
@@ -129,6 +135,7 @@ export class CaptureApiModule implements NestModule {
           { provide: IdempotentUnitOfWork, useValue: unit },
           { provide: SubmissionStore, useValue: store },
           { provide: PendingSubmissionsService, useValue: route1 },
+          { provide: FinalizeService, useValue: route4 },
           ...(route3 ? [{ provide: UploadService, useValue: route3 }, { provide: CAPTURE_OBJECT_STORAGE, useValue: storage }] : []),
           { provide: PgStoredPairResolver, useValue: new PgStoredPairResolver(ports.persistence.db, storeConfig) },
         ]
@@ -144,11 +151,11 @@ export class CaptureApiModule implements NestModule {
     ];
     // Body-parser errors (413, malformed JSON) happen before the route, outside its filter: shaped for the Capture
     // routes only (see CaptureBodyErrorFilter). Registered with a database, because only then are there routes.
-    const bodyErrors = route1 || route3 ? [{ provide: APP_FILTER, useClass: CaptureBodyErrorFilter }] : [];
+    const bodyErrors = route1 || route3 || route4 ? [{ provide: APP_FILTER, useClass: CaptureBodyErrorFilter }] : [];
     return {
       module: CaptureApiModule,
       // Route 1 exists only with a database (B2.5). Without one the module offers the pipeline pieces only.
-      controllers: [...(route1 ? [PendingSubmissionsController] : []), ...(route3 ? [UploadController] : [])],
+      controllers: [...(route1 ? [PendingSubmissionsController] : []), ...(route3 ? [UploadController] : []), ...(route4 ? [FinalizeController] : [])],
       providers: [...providers, ...bodyErrors],
       exports: providers,
     };

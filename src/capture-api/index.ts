@@ -23,3 +23,6 @@ export * from './upload/upload.controller';
 export * from './upload/upload.service';
 export * from './upload/upload.request';
 export * from './upload/measure-stream';
+export * from './finalize/finalize.controller';
+export * from './finalize/finalize.request';
+export * from './finalize/finalize.service';
