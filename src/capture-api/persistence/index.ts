@@ -1,5 +1,7 @@
 export * from './db.port';
 export * from './pg-stored-pair-resolver';
+export * from './pg-submission-state-reader';
+export * from './repositories/pg-quarantine.repository';
 export * from './repositories/ports';
 export * from './store.config';
 export * from './submission-store';
