@@ -74,6 +74,12 @@ export class SyntheticIdentityEvaluator implements AuthorizationEvaluator {
   evaluatedAtOffsetMs = 0;
   authorizationVersion: string | number = 1;
 
+  /** Removes a grant (permission or scope removed after the fact). */
+  revoke(subject: string, permission: string, pair: StoredPair): this {
+    this.grants.delete(`${subject}|${permission}|${pair.estateId}|${pair.divisionId}`);
+    return this;
+  }
+
   grant(subject: string, permission: string, pair: StoredPair): this {
     this.grants.add(`${subject}|${permission}|${pair.estateId}|${pair.divisionId}`);
     this.permissions.add(`${subject}|${permission}`);

@@ -6,6 +6,9 @@ import { applyHttpHardening } from '../../../src/common/http/http-hardening';
 import { DEFAULT_PIPELINE_CONFIG, type CaptureApiPipelineConfig } from '../../../src/capture-api/capture-api.config';
 import {
   CaptureApiModule,
+  type CaptureApiPorts,
+  DEFAULT_STORE_CONFIG,
+  PgStoredPairResolver,
   type PipelineRuntime,
   realRuntime,
 } from '../../../src/capture-api';
@@ -19,6 +22,7 @@ import {
   type SyntheticKeys,
 } from './synthetic-identity';
 import { StubPipelineController } from './stub-controller';
+import { IdempotencyProbeController } from './idempotency-probe-controller';
 import type { KeyResolver } from '../../../src/common/auth/key-provider';
 import type { AuthorizationEvaluator } from '../../../src/authorization/domain/evaluator.types';
 
@@ -41,6 +45,11 @@ export interface CaptureTestOptions {
   /** Replaces the synthetic Identity evaluator (the stub is still returned for convenience). */
   evaluatorOverride?: AuthorizationEvaluator;
   controllers?: Array<new (...args: never[]) => unknown>;
+  /**
+   * A real database (runtime role). When given, the persistence providers are wired, the stored-pair port is the
+   * real PgStoredPairResolver and the test-only IdempotencyProbeController is added.
+   */
+  persistence?: CaptureApiPorts['persistence'];
 }
 
 /**
@@ -65,11 +74,14 @@ export async function createCaptureTestApp(options: CaptureTestOptions = {}): Pr
       CaptureApiModule.forRoot({
         verifier,
         evaluator: options.evaluatorOverride ?? evaluator,
-        storedPairs,
+        storedPairs: options.persistence
+          ? new PgStoredPairResolver(options.persistence.db, { ...DEFAULT_STORE_CONFIG, ...options.persistence.config })
+          : storedPairs,
         runtime,
+        persistence: options.persistence,
       }),
     ],
-    controllers: [StubPipelineController, ...(options.controllers ?? [])] as never[],
+    controllers: [StubPipelineController, ...(options.persistence ? [IdempotencyProbeController] : []), ...(options.controllers ?? [])] as never[],
   }).compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>();
   applyHttpHardening(app);

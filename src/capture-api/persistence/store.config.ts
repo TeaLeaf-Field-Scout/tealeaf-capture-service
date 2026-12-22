@@ -11,10 +11,16 @@ export interface CaptureStoreConfig {
   pendingExpiryMs: number;
   /** Lock wait cap (state design: five seconds). PROVISIONAL. */
   lockTimeoutMs: number;
+  /** Idempotency keys are kept 14 days (Capture owner). The application sets retain_until. PROVISIONAL. */
+  idempotencyRetentionMs: number;
+  /** Reservation leases: 30 s for JSON writes, 120 s for uploads (accepted for isolated design and testing). */
+  leaseMs: { json: number; upload: number };
 }
 
 export const DEFAULT_STORE_CONFIG: Readonly<CaptureStoreConfig> = Object.freeze({
   resourceType: 'observation',
   pendingExpiryMs: 7 * 24 * 60 * 60 * 1000,
   lockTimeoutMs: 5000,
+  idempotencyRetentionMs: 14 * 24 * 60 * 60 * 1000,
+  leaseMs: Object.freeze({ json: 30_000, upload: 120_000 }),
 });
