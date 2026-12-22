@@ -27,11 +27,16 @@ import { IdempotentUnitOfWork } from './persistence/idempotency/idempotent-unit-
 import { PgStoredPairResolver } from './persistence/pg-stored-pair-resolver';
 import { PgSubmissionStateReader } from './persistence/pg-submission-state-reader';
 import { PgQuarantineHashRepository } from './persistence/repositories/pg-quarantine.repository';
+import { CAPTURE_OBJECT_STORAGE, type ObjectStorage } from './storage/object-storage.port';
+import { DEFAULT_UPLOAD_CONFIG, type UploadConfig } from './upload/upload.config';
+import { UploadController } from './upload/upload.controller';
+import { UploadService } from './upload/upload.service';
+import { PgUploadImageReader, UploadStore } from './persistence/upload-store';
+import { assertNoTransactionOpen, guardPort } from './persistence/transaction/transaction-boundary';
 import { PendingSubmissionsController } from './pending-submissions/pending-submissions.controller';
 import { PendingSubmissionsService } from './pending-submissions/pending-submissions.service';
 import { DEFAULT_STORE_CONFIG, type CaptureStoreConfig } from './persistence/store.config';
 import { SubmissionStore } from './persistence/submission-store';
-import { assertNoTransactionOpen } from './persistence/transaction/transaction-boundary';
 import { TransactionRunner } from './persistence/transaction/transaction-runner';
 import { CaptureApiExceptionFilter } from './pipeline/capture-api-exception.filter';
 import { CaptureBodyErrorFilter } from './pipeline/capture-body-error.filter';
@@ -53,6 +58,13 @@ export interface CaptureApiPorts {
    * (PgStoredPairResolver, usable as `storedPairs`) are provided.
    */
   persistence?: { db: CaptureDb; config?: Partial<CaptureStoreConfig> };
+  /**
+   * The object-storage port (product-neutral). Optional, with NO default: without it route 3 does not exist and
+   * nothing can resolve a storage. The module wraps it so a call while a transaction is open throws.
+   */
+  storage?: ObjectStorage;
+  /** Route 3 settings (provisional values, see upload.config.ts). */
+  upload?: Partial<UploadConfig>;
 }
 
 /** The evaluator never answers while a database transaction is open (runtime assertion, B2.2). */
@@ -90,6 +102,23 @@ export class CaptureApiModule implements NestModule {
           runtime,
         )
       : undefined;
+    const uploadConfig: UploadConfig = { ...DEFAULT_UPLOAD_CONFIG, ...ports.upload };
+    const storage = ports.storage ? guardPort(ports.storage, 'object storage') : undefined;
+    const uploadStore = new UploadStore(undefined, storeConfig);
+    const route3 = ports.persistence && runner && idempotencyService && unit && storage
+      ? new UploadService(
+          idempotencyService,
+          unit,
+          runner,
+          uploadStore,
+          new PgSubmissionStateReader(ports.persistence.db, storeConfig),
+          new PgUploadImageReader(ports.persistence.db),
+          storage,
+          uploadConfig,
+          storeConfig,
+          runtime,
+        )
+      : undefined;
     const persistence = ports.persistence && runner && idempotencyRepo && idempotencyService
       ? [
           { provide: CAPTURE_DB, useValue: ports.persistence.db },
@@ -100,6 +129,7 @@ export class CaptureApiModule implements NestModule {
           { provide: IdempotentUnitOfWork, useValue: unit },
           { provide: SubmissionStore, useValue: store },
           { provide: PendingSubmissionsService, useValue: route1 },
+          ...(route3 ? [{ provide: UploadService, useValue: route3 }, { provide: CAPTURE_OBJECT_STORAGE, useValue: storage }] : []),
           { provide: PgStoredPairResolver, useValue: new PgStoredPairResolver(ports.persistence.db, storeConfig) },
         ]
       : [];
@@ -114,11 +144,11 @@ export class CaptureApiModule implements NestModule {
     ];
     // Body-parser errors (413, malformed JSON) happen before the route, outside its filter: shaped for the Capture
     // routes only (see CaptureBodyErrorFilter). Registered with a database, because only then are there routes.
-    const bodyErrors = route1 ? [{ provide: APP_FILTER, useClass: CaptureBodyErrorFilter }] : [];
+    const bodyErrors = route1 || route3 ? [{ provide: APP_FILTER, useClass: CaptureBodyErrorFilter }] : [];
     return {
       module: CaptureApiModule,
       // Route 1 exists only with a database (B2.5). Without one the module offers the pipeline pieces only.
-      controllers: route1 ? [PendingSubmissionsController] : [],
+      controllers: [...(route1 ? [PendingSubmissionsController] : []), ...(route3 ? [UploadController] : [])],
       providers: [...providers, ...bodyErrors],
       exports: providers,
     };
