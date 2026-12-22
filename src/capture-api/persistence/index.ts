@@ -11,3 +11,4 @@ export * from './transaction/transaction-boundary';
 export * from './transaction/transaction-context';
 export * from './transaction/transaction-runner';
 export * from './idempotency';
+export * from './finalize-store';
