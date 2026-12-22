@@ -74,6 +74,14 @@ describe('B2 isolation', () => {
     }
   });
 
+  it('the B2 sources open no migrator, admin or environment connection (the database comes through the CAPTURE_DB token)', () => {
+    const files = walk(B2).filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts'));
+    for (const f of files) {
+      const code = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+      expect(code).not.toMatch(/MIGRATOR|capture_admin|capture_migrator|DATABASE_URL|process\.env|new Pool\(/);
+    }
+  });
+
   it('a production composition cannot resolve any port: the module has no defaults', async () => {
     const moduleRef = await Test.createTestingModule({ imports: [CaptureApiModule] }).compile();
     expect(() => moduleRef.get(CAPTURE_TOKEN_VERIFIER, { strict: false })).toThrow();
