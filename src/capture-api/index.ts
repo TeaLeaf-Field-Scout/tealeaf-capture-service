@@ -26,3 +26,5 @@ export * from './upload/measure-stream';
 export * from './finalize/finalize.controller';
 export * from './finalize/finalize.request';
 export * from './finalize/finalize.service';
+export * from './receipt/receipt.controller';
+export * from './receipt/receipt.reader';
