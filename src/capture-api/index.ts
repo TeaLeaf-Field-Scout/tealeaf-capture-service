@@ -9,3 +9,4 @@ export * from './pipeline/deadline';
 export * from './pipeline/parse-request';
 export * from './pipeline/real-time';
 export * from './pipeline/request-context';
+export * from './persistence';
