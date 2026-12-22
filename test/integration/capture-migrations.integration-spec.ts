@@ -1,0 +1,243 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
+import {
+  SCRATCH_DB,
+  applyMigrations,
+  applyMigrationsUpTo,
+  claimRow,
+  countRows,
+  fenceRow,
+  imageRow,
+  insertRow,
+  integrationEnabled,
+  journalTags,
+  newObjectKey,
+  newOwner,
+  openPool,
+  pendingRow,
+  requireEnv,
+  schemaSnapshot,
+  urlForDatabase,
+} from './support/capture-db';
+
+const suite = integrationEnabled ? describe : describe.skip;
+
+/** The last migration of slice B1.1. Later slices add their own constants and extend the upgrade test. */
+const B1_1_HEAD = '0006_b1_1_expired_at_rules_and_grants';
+const B1_1_FIRST_HEAD = '0003_b1_1_privileges'; // the first B1.1 pull request, before the follow-up migrations
+/** Advisory lock key serialising runs on the scratch database (arbitrary constant). */
+const SCRATCH_LOCK_KEY = 4_200_011;
+const B1_1_TAGS = [
+  '0000_flowery_mariko_yashida',
+  '0001_b1_1_tables',
+  '0002_b1_1_triggers',
+  B1_1_FIRST_HEAD,
+  '0004_b1_1_quarantined_to_expired',
+  '0005_b1_1_fence_expired_at_and_location',
+  B1_1_HEAD,
+];
+
+/**
+ * Migrations run as capture_migrator against capture_migration_test_db, an empty scratch database
+ * whose schema is reset at the start of every test. Never against capture_db or capture_test_db.
+ */
+jest.setTimeout(30_000);
+
+suite('Capture migrations (capture_migration_test_db)', () => {
+  let migrator: Pool;
+  let lock: PoolClient | undefined;
+
+  beforeAll(async () => {
+    migrator = await openPool(
+      urlForDatabase(requireEnv('TEST_MIGRATOR_DATABASE_URL'), SCRATCH_DB),
+      SCRATCH_DB,
+      'capture_migrator',
+    );
+    // The scratch database is shared state: every test resets its schema. A second integration run
+    // started at the same time (two terminals, CI plus a local run) would reset it under this one, so
+    // each run holds a session advisory lock for the whole suite and a second run waits its turn.
+    lock = await migrator.connect();
+    await lock.query('SELECT pg_advisory_lock($1)', [SCRATCH_LOCK_KEY]);
+  });
+
+  afterAll(async () => {
+    if (lock) {
+      await lock.query('SELECT pg_advisory_unlock($1)', [SCRATCH_LOCK_KEY]).catch(() => undefined);
+      lock.release();
+    }
+    await migrator?.end();
+  });
+
+  const reset = async () => {
+    await migrator.query('DROP SCHEMA IF EXISTS drizzle CASCADE');
+    await migrator.query('DROP SCHEMA IF EXISTS public CASCADE');
+    await migrator.query('CREATE SCHEMA public');
+  };
+  const appliedCount = async () =>
+    (await migrator.query('SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations')).rows[0].n as number;
+
+  beforeEach(reset);
+
+  it('keeps the B1.1 migration history in order (forward-only: nothing is rewritten)', () => {
+    expect(journalTags().slice(0, B1_1_TAGS.length)).toEqual(B1_1_TAGS);
+  });
+
+  it('applies cleanly from an empty database', async () => {
+    await applyMigrations(migrator);
+    expect(await appliedCount()).toBe(journalTags().length);
+    const { rows } = await migrator.query(
+      `SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1`,
+    );
+    expect(rows.map((r) => r.tablename)).toEqual([
+      'capture_generation_fence',
+      'fixture_healthcheck',
+      'object_key_claims',
+      'pending_images',
+      'pending_submissions',
+    ]);
+  });
+
+  it('applying the migrations a second time makes no change and no error', async () => {
+    await applyMigrations(migrator);
+    const before = await schemaSnapshot(migrator);
+    const countBefore = await appliedCount();
+    await expect(applyMigrations(migrator)).resolves.toBeUndefined();
+    expect(await appliedCount()).toBe(countBefore);
+    expect(await schemaSnapshot(migrator)).toBe(before);
+  });
+
+  it('creates the tables, deferrable foreign keys, triggers and indexes the design lists', async () => {
+    await applyMigrations(migrator);
+    const { rows: fks } = await migrator.query(
+      `SELECT conname, condeferrable, condeferred, confdeltype FROM pg_constraint
+        WHERE contype = 'f' AND connamespace = 'public'::regnamespace ORDER BY conname`,
+    );
+    expect(fks).toEqual([
+      { conname: 'pending_images_claim_fk', condeferrable: false, condeferred: false, confdeltype: 'a' },
+      { conname: 'pending_images_pending_fk', condeferrable: true, condeferred: true, confdeltype: 'c' },
+      { conname: 'pending_submissions_fence_fk', condeferrable: true, condeferred: true, confdeltype: 'a' },
+    ]);
+    const { rows: triggers } = await migrator.query(
+      `SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgrelid::regclass::text <> 'fixture_healthcheck' ORDER BY 1`,
+    );
+    expect(triggers.map((t) => t.tgname)).toEqual([
+      'capture_generation_fence_a_before_insert',
+      'capture_generation_fence_b_before_update',
+      'capture_generation_fence_c_no_delete',
+      'capture_generation_fence_d_no_truncate',
+      'object_key_claims_a_before_insert',
+      'object_key_claims_b_before_update',
+      'object_key_claims_c_before_delete',
+      'pending_images_a_before_insert',
+      'pending_images_b_before_update',
+      'pending_images_discard_claim_ct',
+      'pending_images_manifest_ct',
+      'pending_submissions_a_before_insert',
+      'pending_submissions_b_before_update',
+      'pending_submissions_manifest_ct',
+    ]);
+    const { rows: deferrableTriggers } = await migrator.query(
+      `SELECT tgname FROM pg_trigger WHERE tgconstraint <> 0 AND tgdeferrable AND tginitdeferred
+          AND tgname LIKE '%\\_ct' ORDER BY 1`,
+    );
+    expect(deferrableTriggers.map((t) => t.tgname)).toEqual([
+      'pending_images_discard_claim_ct',
+      'pending_images_manifest_ct',
+      'pending_submissions_manifest_ct',
+    ]);
+    const { rows: indexes } = await migrator.query(
+      `SELECT indexname FROM pg_indexes WHERE schemaname = 'public'
+          AND indexname IN ('pending_submissions_expires_at_idx', 'object_key_claims_deletion_idx') ORDER BY 1`,
+    );
+    expect(indexes.map((i) => i.indexname)).toEqual(['object_key_claims_deletion_idx', 'pending_submissions_expires_at_idx']);
+  });
+
+  it('matches the design column list (schema equals design)', async () => {
+    await applyMigrations(migrator);
+    const columns = async (table: string) =>
+      (
+        await migrator.query(
+          `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY column_name`,
+          [table],
+        )
+      ).rows.map((r) => r.column_name as string);
+    const sorted = (list: string[]) => [...list].sort();
+    expect(await columns('capture_generation_fence')).toEqual(
+      sorted([
+        'user_id', 'resource_type', 'client_id', 'generation', 'last_state', 'estate_id', 'division_id',
+        'last_submission_version', 'last_manifest_version', 'observation_id', 'expired_at', 'created_at', 'updated_at',
+      ]),
+    );
+    expect(await columns('pending_submissions')).toEqual(
+      sorted([
+        'user_id', 'resource_type', 'client_id', 'generation', 'state', 'submission_version', 'manifest_version',
+        'captured_at', 'captured_at_utc_offset_minutes', 'latitude', 'longitude', 'location_accuracy_meters', 'location_source', 'catalog_version', 'suspected_disease_id', 'severity',
+        'symptom_ids', 'details', 'notes', 'expires_at', 'last_activity_at', 'quarantined_at', 'created_at', 'updated_at',
+      ]),
+    );
+    expect(await columns('pending_images')).toEqual(
+      sorted([
+        'user_id', 'resource_type', 'client_id', 'client_image_id', 'generation', 'manifest_version', 'status',
+        'content_type', 'size_bytes', 'sha256', 'object_key', 'validated_at', 'created_at', 'updated_at',
+      ]),
+    );
+    expect(await columns('object_key_claims')).toEqual(
+      sorted([
+        'object_key', 'user_id', 'resource_type', 'client_id', 'client_image_id', 'generation', 'kind',
+        'finalized', 'reappeared', 'confirmed_absent', 'created_at', 'updated_at',
+      ]),
+    );
+    // observation_id has no foreign key yet: it arrives in B1.3
+    const { rows } = await migrator.query(
+      `SELECT 1 FROM pg_constraint WHERE contype = 'f' AND conrelid = 'capture_generation_fence'::regclass`,
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  describe('upgrade path (B1.1 first, then the later migrations on top)', () => {
+    const seedB1_1Rows = async () => {
+      const o = newOwner();
+      const imageId = randomUUID();
+      const key = newObjectKey();
+      await insertRow(migrator, 'capture_generation_fence', fenceRow(o));
+      await insertRow(migrator, 'pending_submissions', pendingRow(o));
+      await insertRow(migrator, 'object_key_claims', claimRow(o, imageId, key));
+      await insertRow(migrator, 'pending_images', imageRow(o, imageId, { object_key: key }));
+      return o;
+    };
+
+    it('keeps existing B1.1 data and ends with the same schema as a fresh apply', async () => {
+      await applyMigrationsUpTo(migrator, B1_1_HEAD);
+      expect(await appliedCount()).toBe(B1_1_TAGS.length);
+      const o = await seedB1_1Rows();
+
+      // B1.2 and later slices land here: they must apply on top without touching B1.1 data.
+      await applyMigrations(migrator);
+      expect(await appliedCount()).toBe(journalTags().length);
+      for (const table of ['capture_generation_fence', 'pending_submissions', 'pending_images']) {
+        expect(await countRows(migrator, table, o)).toBe(1);
+      }
+      const upgraded = await schemaSnapshot(migrator);
+
+      await reset();
+      await applyMigrations(migrator);
+      expect(await schemaSnapshot(migrator)).toBe(upgraded);
+    });
+
+    it('upgrades from the first B1.1 head with existing fence rows and claims, which keep their data', async () => {
+      await applyMigrationsUpTo(migrator, B1_1_FIRST_HEAD);
+      const o = newOwner();
+      await insertRow(migrator, 'capture_generation_fence', fenceRow(o));
+      await applyMigrations(migrator);
+      expect(await countRows(migrator, 'capture_generation_fence', o)).toBe(1);
+      const { rows } = await migrator.query('SELECT expired_at FROM capture_generation_fence');
+      expect(rows[0].expired_at).toBeNull();
+    });
+
+    it('applies the head again without error after the upgrade', async () => {
+      await applyMigrationsUpTo(migrator, B1_1_HEAD);
+      await applyMigrations(migrator);
+      await expect(applyMigrations(migrator)).resolves.toBeUndefined();
+    });
+  });
+});

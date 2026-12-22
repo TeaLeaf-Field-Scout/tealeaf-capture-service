@@ -8,6 +8,48 @@
       "when": 1796964150150,
       "tag": "0000_flowery_mariko_yashida",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797917752954,
+      "tag": "0001_b1_1_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797917761848,
+      "tag": "0002_b1_1_triggers",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797917764390,
+      "tag": "0003_b1_1_privileges",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797918773590,
+      "tag": "0004_b1_1_quarantined_to_expired",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797918785248,
+      "tag": "0005_b1_1_fence_expired_at_and_location",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797918787989,
+      "tag": "0006_b1_1_expired_at_rules_and_grants",
+      "breakpoints": true
     }
   ]
 }

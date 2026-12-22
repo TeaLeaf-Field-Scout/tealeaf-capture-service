@@ -66,9 +66,10 @@ Integration tests run only when `RUN_INTEGRATION_TESTS=true`; the npm script set
 | --- | --- | --- |
 | `capture_admin` (bootstrap, Postgres superuser) | Created by the Postgres image; used only by the provisioning step | Superuser. Never used by the app. |
 | `capture_migrator` | Runs migrations (`drizzle-kit`) | Owns `capture_db`, `capture_test_db` and their `public` schema (DDL). No superuser, CREATEDB or CREATEROLE. |
-| `capture_runtime` | The running app | CONNECT; USAGE on schema `public`; SELECT/INSERT/UPDATE/DELETE on tables and USAGE/SELECT on sequences, including future tables via `ALTER DEFAULT PRIVILEGES FOR ROLE capture_migrator`. No DDL, no superuser, no CREATEDB/CREATEROLE. |
+| `capture_runtime` | The running app | CONNECT; USAGE on schema `public`; USAGE/SELECT on sequences; table privileges are granted per table by each migration (column-level UPDATE, no DELETE on protected tables, never TRUNCATE; see `docs/CAPTURE_B1_SCHEMA.md`). No DDL, no superuser, no CREATEDB/CREATEROLE. |
+| `capture_readonly` | Diagnostics | NOLOGIN group role; SELECT granted per table by the migrations. |
 
-CONNECT is revoked from PUBLIC on both databases, and CREATE on schema `public` is revoked from PUBLIC. The integration tests prove `capture_runtime` cannot create, drop or alter tables.
+CONNECT is revoked from PUBLIC on every database of the server (including `postgres` and `template1`). A third database, `capture_migration_test_db`, is an empty scratch database for the migration tests (only `capture_migrator` connects). CREATE on schema `public` is revoked from PUBLIC. The integration tests prove `capture_runtime` cannot create, drop or alter tables.
 
 ## Environment files
 
