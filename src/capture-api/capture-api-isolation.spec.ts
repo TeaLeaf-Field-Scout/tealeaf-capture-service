@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { Test } from '@nestjs/testing';
+import * as ts from 'typescript';
 import { CAPTURE_TOKEN_VERIFIER } from './capture-api.tokens';
 import { CaptureApiModule } from './capture-api.module';
 
@@ -85,5 +86,34 @@ describe('B2 isolation', () => {
   it('a production composition cannot resolve any port: the module has no defaults', async () => {
     const moduleRef = await Test.createTestingModule({ imports: [CaptureApiModule] }).compile();
     expect(() => moduleRef.get(CAPTURE_TOKEN_VERIFIER, { strict: false })).toThrow();
+  });
+});
+
+describe('the development harness is outside the production graph and build (slice B2.D)', () => {
+  const ROOT = resolve(SRC, '..');
+  it('the production build compiles only src: tsconfig.build.json includes src and nothing from test/', () => {
+    const configPath = join(ROOT, 'tsconfig.build.json');
+    const parsed = ts.parseJsonConfigFileContent(ts.readConfigFile(configPath, (f) => ts.sys.readFile(f)).config, ts.sys, ROOT);
+    expect(parsed.fileNames.length).toBeGreaterThan(50);
+    const slash = (f: string) => f.replace(/\\/g, '/');
+    expect(parsed.fileNames.filter((f) => /dev-harness|\/test\//.test(slash(f)))).toEqual([]);
+    expect(parsed.fileNames.every((f) => slash(f).startsWith(`${slash(SRC)}/`))).toBe(true);
+    expect(parsed.fileNames.filter((f) => f.endsWith('.spec.ts'))).toEqual([]);
+  });
+  it('AppModule and main.ts never reach the dev harness, the dev module or a dev route', () => {
+    const reached = [...closure([join(SRC, 'app.module.ts'), join(SRC, 'main.ts')])];
+    expect(reached.filter((f) => /dev-harness|capture-dev/.test(f.replace(/\\/g, '/')))).toEqual([]);
+  });
+  it('no source file under src (spec files aside) names the harness, its flag or its routes', () => {
+    const offenders = walk(SRC)
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts'))
+      .filter((f) => /dev-harness|CAPTURE_DEV_|capture-dev-main|\/dev\/token|DevHarnessModule/.test(readFileSync(f, 'utf8')));
+    expect(offenders).toEqual([]);
+  });
+  it('the harness files exist where the documentation says, outside src', () => {
+    for (const name of ['capture-dev-main.ts', 'dev-gates.ts', 'dev-identity.ts', 'dev-module.ts', 'smoke.ts']) {
+      expect(existsSync(join(ROOT, 'test', 'dev-harness', name))).toBe(true);
+    }
+    expect(existsSync(join(SRC, 'dev'))).toBe(false);
   });
 });
