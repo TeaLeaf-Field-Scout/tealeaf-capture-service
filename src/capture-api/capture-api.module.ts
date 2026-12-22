@@ -5,6 +5,7 @@ import {
   type NestModule,
   RequestMethod,
 } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
 import type { AuthorizationEvaluator } from '../authorization/domain/evaluator.types';
 import type { TokenVerifier } from '../common/auth/token-verifier';
 import { correlationIdMiddleware } from '../common/correlation-id/correlation-id.middleware';
@@ -24,11 +25,16 @@ import {
 import { IdempotencyService } from './persistence/idempotency/idempotency.service';
 import { IdempotentUnitOfWork } from './persistence/idempotency/idempotent-unit-of-work';
 import { PgStoredPairResolver } from './persistence/pg-stored-pair-resolver';
+import { PgSubmissionStateReader } from './persistence/pg-submission-state-reader';
+import { PgQuarantineHashRepository } from './persistence/repositories/pg-quarantine.repository';
+import { PendingSubmissionsController } from './pending-submissions/pending-submissions.controller';
+import { PendingSubmissionsService } from './pending-submissions/pending-submissions.service';
 import { DEFAULT_STORE_CONFIG, type CaptureStoreConfig } from './persistence/store.config';
 import { SubmissionStore } from './persistence/submission-store';
 import { assertNoTransactionOpen } from './persistence/transaction/transaction-boundary';
 import { TransactionRunner } from './persistence/transaction/transaction-runner';
 import { CaptureApiExceptionFilter } from './pipeline/capture-api-exception.filter';
+import { CaptureBodyErrorFilter } from './pipeline/capture-body-error.filter';
 import { CapturePipelineGuard } from './pipeline/capture-pipeline.guard';
 import { realRuntime } from './pipeline/real-time';
 
@@ -70,6 +76,20 @@ export class CaptureApiModule implements NestModule {
     const runner = ports.persistence ? new TransactionRunner(ports.persistence.db, storeConfig) : undefined;
     const idempotencyRepo = ports.persistence ? new PgIdempotencyRepository(ports.persistence.db, storeConfig) : undefined;
     const idempotencyService = idempotencyRepo ? new IdempotencyService(idempotencyRepo, storeConfig) : undefined;
+    const runtime = ports.runtime ?? realRuntime();
+    const store = new SubmissionStore(undefined, storeConfig);
+    const unit = runner && idempotencyRepo && idempotencyService ? new IdempotentUnitOfWork(runner, idempotencyRepo, idempotencyService) : undefined;
+    const route1 = ports.persistence && idempotencyService && unit
+      ? new PendingSubmissionsService(
+          idempotencyService,
+          unit,
+          store,
+          new PgSubmissionStateReader(ports.persistence.db, storeConfig),
+          new PgQuarantineHashRepository(),
+          storeConfig,
+          runtime,
+        )
+      : undefined;
     const persistence = ports.persistence && runner && idempotencyRepo && idempotencyService
       ? [
           { provide: CAPTURE_DB, useValue: ports.persistence.db },
@@ -77,8 +97,9 @@ export class CaptureApiModule implements NestModule {
           { provide: TransactionRunner, useValue: runner },
           { provide: IDEMPOTENCY_REPOSITORY, useValue: idempotencyRepo },
           { provide: IdempotencyService, useValue: idempotencyService },
-          { provide: IdempotentUnitOfWork, useValue: new IdempotentUnitOfWork(runner, idempotencyRepo, idempotencyService) },
-          { provide: SubmissionStore, useValue: new SubmissionStore(undefined, storeConfig) },
+          { provide: IdempotentUnitOfWork, useValue: unit },
+          { provide: SubmissionStore, useValue: store },
+          { provide: PendingSubmissionsService, useValue: route1 },
           { provide: PgStoredPairResolver, useValue: new PgStoredPairResolver(ports.persistence.db, storeConfig) },
         ]
       : [];
@@ -87,13 +108,18 @@ export class CaptureApiModule implements NestModule {
       { provide: CAPTURE_TOKEN_VERIFIER, useValue: ports.verifier },
       { provide: CAPTURE_AUTHORIZATION_EVALUATOR, useValue: guardEvaluator(ports.evaluator) },
       { provide: CAPTURE_STORED_PAIR_RESOLVER, useValue: ports.storedPairs },
-      { provide: CAPTURE_PIPELINE_RUNTIME, useValue: ports.runtime ?? realRuntime() },
+      { provide: CAPTURE_PIPELINE_RUNTIME, useValue: runtime },
       CapturePipelineGuard,
       CaptureApiExceptionFilter,
     ];
+    // Body-parser errors (413, malformed JSON) happen before the route, outside its filter: shaped for the Capture
+    // routes only (see CaptureBodyErrorFilter). Registered with a database, because only then are there routes.
+    const bodyErrors = route1 ? [{ provide: APP_FILTER, useClass: CaptureBodyErrorFilter }] : [];
     return {
       module: CaptureApiModule,
-      providers,
+      // Route 1 exists only with a database (B2.5). Without one the module offers the pipeline pieces only.
+      controllers: route1 ? [PendingSubmissionsController] : [],
+      providers: [...providers, ...bodyErrors],
       exports: providers,
     };
   }

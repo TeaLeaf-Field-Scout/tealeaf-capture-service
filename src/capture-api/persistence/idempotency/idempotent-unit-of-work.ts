@@ -40,13 +40,23 @@ export class IdempotentUnitOfWork {
     private readonly service: IdempotencyService,
   ) {}
 
-  async run<T>(ownership: Ownership, work: (ctx: TransactionContext) => Promise<AtomicWork<T>>): Promise<AtomicResult<T>> {
+  /**
+   * `beforeCommit` (optional, B2.5) runs inside the transaction after the completion and immediately before COMMIT,
+   * with every lock still held: the place for the authorization age check. Not run when the work stored no answer
+   * (nothing protected is committed then). Throwing there rolls everything back.
+   */
+  async run<T>(
+    ownership: Ownership,
+    work: (ctx: TransactionContext) => Promise<AtomicWork<T>>,
+    options: { beforeCommit?: () => void | Promise<void> } = {},
+  ): Promise<AtomicResult<T>> {
     try {
       return await this.runner.run(async (ctx) => {
         if (!(await this.repo.lockOwnEntry(ctx, ownership, ownership.epoch))) throw new OwnershipLostError('lock');
         const result = await work(ctx);
-        if (!result.answer) return { kind: 'unanswered' as const, value: result.value };
+        if (!result.answer) return { kind: 'unanswered' as const, value: result.value }; // nothing protected is committed
         if (!(await this.repo.complete(ctx, ownership, ownership.epoch, result.answer))) throw new OwnershipLostError('completion');
+        await options.beforeCommit?.();
         return { kind: 'completed' as const, value: result.value, answer: result.answer };
       });
     } catch (error) {

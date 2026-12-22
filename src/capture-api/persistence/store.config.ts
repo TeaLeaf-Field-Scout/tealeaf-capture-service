@@ -13,6 +13,11 @@ export interface CaptureStoreConfig {
   lockTimeoutMs: number;
   /** Idempotency keys are kept 14 days (Capture owner). The application sets retain_until. PROVISIONAL. */
   idempotencyRetentionMs: number;
+  /**
+   * Photos per observation (Rev 7.3 section 2: one configuration value holds the minimum and the maximum, both 1 in
+   * P0; the same value is checked on the phone and on the server). PROVISIONAL: not hard-coded in the endpoints.
+   */
+  photoLimits: { min: number; max: number };
   /** Reservation leases: 30 s for JSON writes, 120 s for uploads (accepted for isolated design and testing). */
   leaseMs: { json: number; upload: number };
 }
@@ -22,5 +27,6 @@ export const DEFAULT_STORE_CONFIG: Readonly<CaptureStoreConfig> = Object.freeze(
   pendingExpiryMs: 7 * 24 * 60 * 60 * 1000,
   lockTimeoutMs: 5000,
   idempotencyRetentionMs: 14 * 24 * 60 * 60 * 1000,
+  photoLimits: Object.freeze({ min: 1, max: 1 }),
   leaseMs: Object.freeze({ json: 30_000, upload: 120_000 }),
 });

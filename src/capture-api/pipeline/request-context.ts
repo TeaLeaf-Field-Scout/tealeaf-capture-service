@@ -20,6 +20,9 @@ export interface CaptureRequestContext {
     /** Monotonic-independent epoch ms when the answer arrived (for the age check after a lock is taken). */
     answeredAt: number;
     evaluatorCalls: number;
+    /** B2.5: the same answer on the monotonic clock, and the way to ask again on the same session. */
+    answeredAtMonotonic?: number;
+    reauthorize?: () => Promise<CaptureRequestContext['authorization']>;
   };
 }
 

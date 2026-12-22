@@ -1,5 +1,5 @@
 import { DEFAULT_STORE_CONFIG, type CaptureStoreConfig } from './store.config';
-import type { TransactionContext } from './transaction/transaction-context';
+import type { DbInstant, TransactionContext } from './transaction/transaction-context';
 import { PgFenceRepository } from './repositories/pg-fence.repository';
 import { PgPendingSubmissionRepository } from './repositories/pg-pending.repository';
 import {
@@ -53,6 +53,19 @@ export type CreateInitialResult =
   /** The fence exists: the handler decides the answer by the precedence list (idempotent replay is B2.3/B2.5). */
   | { outcome: 'exists'; existing: ExistingSubmission };
 
+/** The business rules (rule 12) a caller may refuse a replace for, after the record and state rules held. */
+export type ManifestRefusal = 'photo_count_out_of_range' | 'submission_quarantined';
+
+/** What a replace shows to `refuse`: the locked rows and the database instant (nothing has been written yet). */
+export interface ReplaceRefusalContext {
+  ctx: TransactionContext;
+  instant: DbInstant;
+  state: SubmissionState;
+  /** True when the requested manifest differs from the stored one. */
+  manifestChanged: boolean;
+  existing: readonly PendingImageState[];
+}
+
 export interface ReplaceInput {
   key: SubmissionKey;
   expectedGeneration: number;
@@ -61,10 +74,21 @@ export interface ReplaceInput {
   pair: ScopePair;
   metadata: SubmissionMetadata;
   images: readonly ManifestImage[];
+  /**
+   * Optional (B2.5). Called only when the expiry, generation, submission version and pair rules all hold, so rule 12
+   * never outranks rules 6 to 10. A returned code ends the operation before any write: `{ outcome: 'refused' }`.
+   */
+  refuse?: (info: ReplaceRefusalContext) => Promise<ManifestRefusal | null>;
+}
+
+export interface ReceiptImage {
+  clientImageId: string;
+  status: PendingImageState['status'];
 }
 
 export type ReplaceResult =
-  | { outcome: 'replaced'; generation: number; submissionVersion: number; manifestVersion: number; state: SubmissionState; expiresAt: Date; manifestChanged: boolean; invalidatedClaims: number }
+  | { outcome: 'replaced'; generation: number; submissionVersion: number; manifestVersion: number; state: SubmissionState; expiresAt: Date; manifestChanged: boolean; invalidatedClaims: number; images: ReceiptImage[] }
+  | { outcome: 'refused'; code: ManifestRefusal }
   | { outcome: 'not_found' }
   | { outcome: 'finalized' }
   | { outcome: 'expired' }
@@ -135,13 +159,25 @@ export class SubmissionStore {
   /** Initial create (no generation in the request). */
   async createInitial(
     ctx: TransactionContext,
-    input: { key: SubmissionKey; pair: ScopePair; metadata: SubmissionMetadata; images: readonly ManifestImage[] },
+    input: {
+      key: SubmissionKey;
+      pair: ScopePair;
+      metadata: SubmissionMetadata;
+      images: readonly ManifestImage[];
+      /**
+       * Optional (B2.5): runs only when this transaction created the fence row, before the pending row is written
+       * (a business rule of rule 12, which never outranks the record rules of an existing submission). A throw
+       * rolls the whole transaction back.
+       */
+      validate?: () => void;
+    },
   ): Promise<CreateInitialResult> {
     const { fences, pendings, images } = this.repos;
     ctx.reserveIdempotencyStep();
     const inserted = await fences.insertInitial(ctx, input.key, input.pair);
     if (inserted) {
       assertNoDuplicates(input.images);
+      input.validate?.();
       const instant = await ctx.instant();
       const expiresAt = await pendings.insert(ctx, input.key, 1, input.metadata, instant, this.config.pendingExpiryMs);
       await images.insertDeclared(ctx, input.key, 1, 1, input.images);
@@ -175,6 +211,18 @@ export class SubmissionStore {
     const instant = await ctx.instant(); // after every lock of the operation
 
     const plan = planManifest(existing, input.images);
+    if (input.refuse) {
+      const decidable =
+        pending.state !== 'expired' &&
+        !(await pendings.isExpired(ctx, input.key, instant)) &&
+        fence.generation === input.expectedGeneration &&
+        pending.submissionVersion === input.expectedSubmissionVersion &&
+        samePair(fence.pair, input.pair);
+      if (decidable) {
+        const code = await input.refuse({ ctx, instant, state: pending.state, manifestChanged: plan.changed, existing });
+        if (code) return { outcome: 'refused', code };
+      }
+    }
     const nextManifest = pending.manifestVersion + (plan.changed ? 1 : 0);
     const targetState: SubmissionState = pending.state === 'quarantined' && !plan.changed ? 'quarantined' : 'evidence_pending';
     const expiresAt = await pendings.conditionalReplace(
@@ -224,6 +272,7 @@ export class SubmissionStore {
       expiresAt,
       manifestChanged: plan.changed,
       invalidatedClaims,
+      images: receiptImages(existing, input.images),
     };
   }
 
@@ -348,6 +397,15 @@ export class SubmissionStore {
     if (changed !== convertible.length) throw new InconsistentStateError('claim invalidation changed an unexpected number of rows');
     return changed;
   }
+}
+
+/** The photos of the receipt after a replace, in the order of the request: kept photos keep their status. */
+function receiptImages(existing: readonly PendingImageState[], requested: readonly ManifestImage[]): ReceiptImage[] {
+  const have = new Map(existing.map((i) => [i.clientImageId, i]));
+  return requested.map((image) => {
+    const prev = have.get(image.clientImageId);
+    return { clientImageId: image.clientImageId, status: prev && sameImage(prev, image) ? prev.status : 'declared' };
+  });
 }
 
 function assertNoDuplicates(images: readonly ManifestImage[]): void {

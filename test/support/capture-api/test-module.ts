@@ -81,7 +81,9 @@ export async function createCaptureTestApp(options: CaptureTestOptions = {}): Pr
         persistence: options.persistence,
       }),
     ],
-    controllers: [StubPipelineController, ...(options.persistence ? [IdempotencyProbeController] : []), ...(options.controllers ?? [])] as never[],
+    // With a database the module serves the real route 1 (PUT pending-submissions/:clientId), so the stub of that
+    // path is left out; the probe route stays for the B2.3 tests.
+    controllers: [...(options.persistence ? [IdempotencyProbeController] : [StubPipelineController]), ...(options.controllers ?? [])] as never[],
   }).compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>();
   applyHttpHardening(app);

@@ -40,3 +40,6 @@ export const DEFAULT_PIPELINE_CONFIG: Readonly<CaptureApiPipelineConfig> =
     retryBaseDelayMs: 100,
     tokenVerificationDeadlineMs: PROVISIONAL_DEFAULTS.retryBudgetMs,
   });
+
+/** The paths the B2 module serves (the body-parser error filter shapes errors for these paths only). */
+export const CAPTURE_ROUTE_PATH = /^\/api\/v1\/(pending-submissions|observations)(\/|$)/;
