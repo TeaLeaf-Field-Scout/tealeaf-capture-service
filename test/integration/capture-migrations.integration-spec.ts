@@ -17,13 +17,15 @@ import {
   pendingRow,
   requireEnv,
   schemaSnapshot,
+  sha256Of,
   urlForDatabase,
 } from './support/capture-db';
 
 const suite = integrationEnabled ? describe : describe.skip;
 
 /** The last migration of slice B1.1. Later slices add their own constants and extend the upgrade test. */
-const B1_1_HEAD = '0006_b1_1_expired_at_rules_and_grants';
+const B1_1_HEAD = '0006_b1_1_expired_at_rules_and_grants'; // head of the merged B1.1 (upgrade starting point for B1.2)
+const B1_2_HEAD = '0009_b1_2_idempotency_triggers_and_grants';
 const B1_1_FIRST_HEAD = '0003_b1_1_privileges'; // the first B1.1 pull request, before the follow-up migrations
 /** Advisory lock key serialising runs on the scratch database (arbitrary constant). */
 const SCRATCH_LOCK_KEY = 4_200_011;
@@ -35,6 +37,9 @@ const B1_1_TAGS = [
   '0004_b1_1_quarantined_to_expired',
   '0005_b1_1_fence_expired_at_and_location',
   B1_1_HEAD,
+  '0007_b1_1_expired_at_is_expiry_time',
+  '0008_b1_2_idempotency_entries',
+  B1_2_HEAD,
 ];
 
 /**
@@ -91,6 +96,7 @@ suite('Capture migrations (capture_migration_test_db)', () => {
     expect(rows.map((r) => r.tablename)).toEqual([
       'capture_generation_fence',
       'fixture_healthcheck',
+      'idempotency_entries',
       'object_key_claims',
       'pending_images',
       'pending_submissions',
@@ -125,6 +131,10 @@ suite('Capture migrations (capture_migration_test_db)', () => {
       'capture_generation_fence_b_before_update',
       'capture_generation_fence_c_no_delete',
       'capture_generation_fence_d_no_truncate',
+      'idempotency_entries_a_before_insert',
+      'idempotency_entries_b_before_update',
+      'idempotency_entries_c_before_delete',
+      'idempotency_entries_d_no_truncate',
       'object_key_claims_a_before_insert',
       'object_key_claims_b_before_update',
       'object_key_claims_c_before_delete',
@@ -187,6 +197,13 @@ suite('Capture migrations (capture_migration_test_db)', () => {
         'finalized', 'reappeared', 'confirmed_absent', 'created_at', 'updated_at',
       ]),
     );
+    expect(await columns('idempotency_entries')).toEqual(
+      sorted([
+        'user_id', 'operation', 'idempotency_key', 'fingerprint', 'state', 'owner_epoch', 'lease_until', 'client_id',
+        'stored_status', 'stored_body', 'resulting_generation', 'resulting_submission_version',
+        'resulting_manifest_version', 'retain_until', 'created_at',
+      ]),
+    );
     // observation_id has no foreign key yet: it arrives in B1.3
     const { rows } = await migrator.query(
       `SELECT 1 FROM pg_constraint WHERE contype = 'f' AND conrelid = 'capture_generation_fence'::regclass`,
@@ -208,7 +225,7 @@ suite('Capture migrations (capture_migration_test_db)', () => {
 
     it('keeps existing B1.1 data and ends with the same schema as a fresh apply', async () => {
       await applyMigrationsUpTo(migrator, B1_1_HEAD);
-      expect(await appliedCount()).toBe(B1_1_TAGS.length);
+      expect(await appliedCount()).toBe(journalTags().indexOf(B1_1_HEAD) + 1);
       const o = await seedB1_1Rows();
 
       // B1.2 and later slices land here: they must apply on top without touching B1.1 data.
@@ -232,6 +249,52 @@ suite('Capture migrations (capture_migration_test_db)', () => {
       expect(await countRows(migrator, 'capture_generation_fence', o)).toBe(1);
       const { rows } = await migrator.query('SELECT expired_at FROM capture_generation_fence');
       expect(rows[0].expired_at).toBeNull();
+    });
+
+    it('upgrades from the merged B1.1 head (0006) with existing rows in all four tables to the B1.2 head', async () => {
+      await applyMigrationsUpTo(migrator, B1_1_HEAD);
+      const o = await seedB1_1Rows();
+      // an expired fence row WITHOUT expired_at, as left behind before migration 0007: it must survive it
+      const legacy = newOwner();
+      await insertRow(migrator, 'capture_generation_fence', fenceRow(legacy));
+      await migrator.query(
+        `UPDATE capture_generation_fence SET last_state = 'expired' WHERE user_id = $1 AND resource_type = $2 AND client_id = $3`,
+        [legacy.userId, legacy.resourceType, legacy.clientId],
+      );
+
+      await applyMigrations(migrator);
+      expect(await appliedCount()).toBe(journalTags().length);
+      for (const table of ['capture_generation_fence', 'pending_submissions', 'pending_images']) {
+        expect(await countRows(migrator, table, o)).toBe(1);
+      }
+      // the violating legacy row made the new CHECK NOT VALID: it was not validated, and it still binds new writes
+      const { rows } = await migrator.query(
+        `SELECT convalidated FROM pg_constraint WHERE conname = 'capture_generation_fence_expired_at_required_ck'`,
+      );
+      expect(rows).toEqual([{ convalidated: false }]);
+      await expect(
+        migrator.query(`UPDATE capture_generation_fence SET last_state = 'expired' WHERE user_id = $1 AND resource_type = $2 AND client_id = $3`, [o.userId, o.resourceType, o.clientId]),
+      ).rejects.toMatchObject({ code: '23514' });
+      // the new table works on top of the upgraded data
+      await insertRow(migrator, 'idempotency_entries', {
+        user_id: o.userId,
+        operation: 'create',
+        idempotency_key: randomUUID(),
+        fingerprint: sha256Of('upgrade'),
+        state: 'reserved',
+        owner_epoch: 1,
+        lease_until: '2099-01-01T00:00:00Z',
+        client_id: o.clientId,
+        retain_until: '2099-01-15T00:00:00Z',
+      });
+    });
+
+    it('a fresh database gets the expired_at CHECK fully validated', async () => {
+      await applyMigrations(migrator);
+      const { rows } = await migrator.query(
+        `SELECT convalidated FROM pg_constraint WHERE conname = 'capture_generation_fence_expired_at_required_ck'`,
+      );
+      expect(rows).toEqual([{ convalidated: true }]);
     });
 
     it('applies the head again without error after the upgrade', async () => {

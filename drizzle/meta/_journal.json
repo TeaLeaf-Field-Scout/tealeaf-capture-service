@@ -50,6 +50,27 @@
       "when": 1797918787989,
       "tag": "0006_b1_1_expired_at_rules_and_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797921667965,
+      "tag": "0007_b1_1_expired_at_is_expiry_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797921684391,
+      "tag": "0008_b1_2_idempotency_entries",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797921685743,
+      "tag": "0009_b1_2_idempotency_triggers_and_grants",
+      "breakpoints": true
     }
   ]
 }

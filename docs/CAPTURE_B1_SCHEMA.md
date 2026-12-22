@@ -1,6 +1,6 @@
-# Capture database schema, slice B1.1
+# Capture database schema, slices B1.1 and B1.2
 
-Status: B1.1 of four slices (fence, pending submissions, pending images, object key claims). Nothing in the running
+Status: B1.1 (fence, pending submissions, pending images, object key claims) and B1.2 (idempotency entries), of four slices. Nothing in the running
 application imports this schema yet (B2 does). `STORAGE_ENABLED` stays false and the Capture permissions stay disabled.
 
 ## Where things are
@@ -19,9 +19,13 @@ cannot express). Never edit an applied migration and never use schema push.
 
 ## Tables
 
-- **capture_generation_fence** (user_id, resource_type, client_id): the permanent anchor. `expired_at` (nullable) is set by
-  the expiry sweep in the same UPDATE that sets `last_state = 'expired'`, only once, is null in every other state (table
-  CHECK), and is cleared by a restart (generation + 1), the only change allowed after it is set. Never deleted, never truncated.
+- **capture_generation_fence** (user_id, resource_type, client_id): the permanent anchor. `expired_at` holds the
+  pending row's expiry time, the value of its `expires_at` at the moment it expired (not the time the sweep ran): it is the
+  `expiresAt` the receipt shows once the submission is expired, and it survives the tombstone. It is required exactly when
+  `last_state = 'expired'` (table CHECK), set only in the UPDATE that moves `last_state` to expired, only once, and cleared
+  by a restart (generation + 1), the only change allowed after it is set. The CHECK was added NOT VALID where old rows
+  (expired before the column was required) would violate it; it is never validated, binds every new and updated row, and a
+  fresh database gets it validated. Never deleted, never truncated.
   `generation` only moves n to n+1, back to `evidence_pending`, with no observation. `estate_id`/`division_id` never change,
   the two versions never decrease, `observation_id` is set once together with `last_state = 'finalized'`; after that the row
   never changes.
@@ -41,6 +45,14 @@ timestamptz drops). A replace rewrites all of them, so the application role may 
 `estate_id` and `division_id` are `uuid` (working assumption ID-14). The type is set in one place (`scopeId` in the schema
 file); one later migration changes it. `user_id` is `text` until Identity confirms its type.
 
+- **idempotency_entries** (B1.2, lock 0 of the lock order): PK (user_id, operation, idempotency_key). `operation` is one of
+  create, replace, restart, finalize, upload; `idempotency_key` and `client_id` are lowercase UUID v4; `fingerprint` is 64
+  lowercase hex; `state` is reserved or completed; `owner_epoch` >= 1; `lease_until` and `retain_until` not null,
+  `retain_until` after `created_at`. `stored_body` is a jsonb object of at most 64 KiB by `pg_column_size` (a PROVISIONAL
+  technical guard: no size is defined anywhere). A reserved entry has no stored answer; a completed entry has `stored_status`
+  and `stored_body`. The 14-day retention is chosen by the application and is not enforced here. There is no foreign key (an
+  entry blocks nothing) and no index on (user_id, client_id): no query that needs it exists yet.
+
 ## Trigger rules (every other transition is refused)
 
 Refusals raise a message starting with `capture_rule:` followed by the rule name.
@@ -50,6 +62,7 @@ Refusals raise a message starting with `capture_rule:` followed by the rule name
 | fence | no DELETE in any state, no TRUNCATE; initial row is generation 1, `evidence_pending`, no observation; generation lowered or skipped refused; scope and key immutable; versions never decrease; set-once `observation_id`; state: `evidence_pending` to `quarantined`/`expired`/`finalized`, `quarantined` to `evidence_pending`/`expired`; `expired_at` (below) |
 | pending_submissions | inserted as `evidence_pending`; same state transitions (the expiry sweep may expire a quarantined row); `quarantined` to `evidence_pending` only when `manifest_version` rises (a replace with a different photo); key and generation immutable |
 | pending_images | inserted as `declared`; `declared` to `validated` needs an unfinalized evidence claim owned by this image and generation; `declared`/`validated` to `rejected`/`deleted` only while the pending row is not finalized, and the claim must be a deletion claim at COMMIT; declaration (content type, size, hash) immutable |
+| idempotency_entries | born `reserved`; key columns, fingerprint, client_id, created_at and retain_until never change; `reserved` to `completed` only, a completed entry never changes; `owner_epoch` stays or rises by exactly 1, a rise (takeover) only while reserved and the OLD `lease_until` is earlier than `clock_timestamp()`, and `lease_until` changes only with a rise; DELETE only when `retain_until` is earlier than `clock_timestamp()`; no TRUNCATE |
 | object_key_claims | owner columns immutable; `evidence` to `deletion` only while not finalized; deletion never changes; `finalized` false to true only for evidence; finalized claims never change and cannot be deleted; never inserted as finalized |
 
 ## Roles and privileges
@@ -59,8 +72,10 @@ Refusals raise a message starting with `capture_rule:` followed by the rule name
 | `capture_admin` | provisioning only |
 | `capture_migrator` | owns the schema, tables, triggers and functions; migrations only |
 | `capture_runtime` (application role) | fence: SELECT, INSERT, UPDATE on named columns. pending_submissions and pending_images: SELECT, INSERT, DELETE, UPDATE on named columns (not generation; not the image declaration). claims: SELECT, INSERT, UPDATE on named columns, **no DELETE**. No TRUNCATE, no DDL, cannot disable triggers or change `session_replication_role`. |
-| `capture_readonly` | SELECT on the four tables. NOLOGIN group role (a login is a later decision). |
+| `capture_readonly` | SELECT on the five tables. NOLOGIN group role (a login is a later decision). |
 | cleanup worker | B5, not created |
+
+On `idempotency_entries` the application role has SELECT, INSERT, DELETE (the trigger limits it to entries past retention) and UPDATE on owner_epoch, lease_until, state, stored_status, stored_body and the three resulting_* columns only.
 
 `provision.sql` no longer grants table privileges by default: each migration grants exactly what the application needs.
 Run `npm run infra:provision` before the migrations (the privilege migration fails loudly when a role is missing).
@@ -85,10 +100,12 @@ reuse them so the two tables cannot drift. The fence's `observation_id` foreign 
 - Ranges and enumerations the P0 DTO document does not define are not constrained: `severity` values, `catalog_version`
   and id formats, the `symptom_ids` element format and count, the `details` size limit, the `content_type` allow-list and
   `resource_type` values.
-- The fence has no expiry-time column other than `expired_at`; the time the pending row was due to expire is not kept
-  after the tombstone is deleted (the receipt needs `expiresAt`; `expired_at` is when the sweep ran).
-- `expired_at` is not required when `last_state` becomes `expired`: the rules only say when it may be set.
+- `operation` names: the design documents describe create, replace, restart, finalize and upload in prose and agree on them,
+  but define no literal identifiers; these five lowercase words are the values checked.
+- The `stored_body` 64 KiB guard is provisional. `pg_column_size` measures the stored (possibly compressed) size.
+- `retain_until` is immutable (not asked for; a retention that could be pushed later would defeat the cleanup).
+- `expired_at` is not tied by a trigger to the pending row's `expires_at`: the sweep supplies the value.
 - Adding NOT NULL columns to `pending_submissions` fails if the table holds rows; B1.1 is unmerged, so none exist.
 - Waits for B1.3: the foreign key from `observation_id` to observations, finalized-claim checks against observation images,
-  observation and revision immutability. Waits for B1.2/B2: lock-order tests across idempotency entries, race tests for
-  create/restart/sweep.
+  observation and revision immutability. Waits for B2: lock-order tests of the real operations (B1.2 proves the statement shapes and a shared helper with
+  pg_locks and row-lock probes, not code that does not exist yet) and race tests for create/restart/sweep.

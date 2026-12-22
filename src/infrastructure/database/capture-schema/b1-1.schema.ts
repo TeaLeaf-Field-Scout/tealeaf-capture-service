@@ -55,11 +55,11 @@ export const CLAIM_KINDS = ['evidence', 'deletion'] as const;
  */
 const scopeId = (name: string) => uuid(name).notNull();
 
-const inList = (values: readonly string[]) =>
+export const inList = (values: readonly string[]) =>
   sql.raw(values.map((v) => `'${v}'`).join(', '));
-const matches = (column: unknown, pattern: string) =>
+export const matches = (column: unknown, pattern: string) =>
   sql`${column} ~ ${sql.raw(`'${pattern}'`)}`;
-const timestamptz = (name: string) =>
+export const timestamptz = (name: string) =>
   timestamp(name, { withTimezone: true, mode: 'date' });
 
 // ---- capture_generation_fence ---------------------------------------------------------------
@@ -78,7 +78,8 @@ export const captureGenerationFence = pgTable(
     lastManifestVersion: integer('last_manifest_version').notNull(),
     // Set once. Its foreign key to observations is added in B1.3.
     observationId: uuid('observation_id'),
-    // When the expiry sweep set last_state = expired. Null in every other state; cleared by a restart.
+    // The pending row's expires_at at the moment it expired (the expiry time itself, not when the sweep ran):
+    // the receipt's expiresAt once expired. Required when expired, null otherwise, cleared by a restart.
     expiredAt: timestamptz('expired_at'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
@@ -113,8 +114,8 @@ export const captureGenerationFence = pgTable(
       sql`${t.lastManifestVersion} >= 1`,
     ),
     check(
-      'capture_generation_fence_expired_at_ck',
-      sql`${t.lastState} = 'expired' or ${t.expiredAt} is null`,
+      'capture_generation_fence_expired_at_required_ck',
+      sql`(${t.lastState} = 'expired') = (${t.expiredAt} is not null)`,
     ),
     check(
       'capture_generation_fence_finalized_observation_ck',
