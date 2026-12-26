@@ -1,0 +1,1348 @@
+{
+  "components": {
+    "schemas": {
+      "CreateReplaceReceipt": {
+        "properties": {
+          "clientId": {
+            "example": "3f2504e0-4f89-4d3a-9a0c-0305e82c3301",
+            "type": "string"
+          },
+          "divisionId": {
+            "type": "string"
+          },
+          "estateId": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "UTC, never null in this response.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "generation": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/CreateReplaceReceiptImage"
+            },
+            "type": "array"
+          },
+          "manifestVersion": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "observationId": {
+            "description": "Always null in this response.",
+            "nullable": true,
+            "type": "string"
+          },
+          "restartAllowed": {
+            "type": "boolean"
+          },
+          "revisionId": {
+            "description": "Always null in this response.",
+            "nullable": true,
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "evidence_pending",
+              "quarantined",
+              "expired",
+              "finalized"
+            ],
+            "type": "string"
+          },
+          "submissionVersion": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clientId",
+          "state",
+          "generation",
+          "submissionVersion",
+          "manifestVersion",
+          "estateId",
+          "divisionId",
+          "images",
+          "expiresAt",
+          "restartAllowed",
+          "observationId",
+          "revisionId"
+        ],
+        "type": "object"
+      },
+      "CreateReplaceReceiptImage": {
+        "properties": {
+          "clientImageId": {
+            "type": "string"
+          },
+          "imageId": {
+            "description": "Always null in this response.",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "declared",
+              "validated",
+              "rejected",
+              "deleted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientImageId",
+          "status",
+          "imageId"
+        ],
+        "type": "object"
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "description": "Stable error code. HTTP status of every registry code:\n- `request_malformed`: 400\n- `auth.token_missing`: 401\n- `auth.token_malformed`: 401\n- `auth.token_invalid`: 401\n- `auth.token_expired`: 401\n- `auth.session_invalid`: 401\n- `auth.forbidden`: 403\n- `auth.forbidden_role`: 403\n- `auth.forbidden_scope`: 403\n- `auth.device_revoked`: 403\n- `not_found`: 404\n- `manifest_changed`: 409\n- `submission_generation_stale`: 409\n- `submission_version_conflict`: 409\n- `submission_already_finalized`: 409\n- `request_in_progress`: 409\n- `submission_expired`: 410\n- `payload_too_large`: 413\n- `unsupported_media_type`: 415\n- `validation_failed`: 422\n- `photo_count_out_of_range`: 422\n- `capture_context_immutable`: 422\n- `idempotency_key_reused`: 422\n- `image_hash_mismatch`: 422\n- `submission_incomplete`: 422\n- `submission_quarantined`: 422\n- `rate_limited`: 429\n- `auth.unavailable`: 503\n- `internal_error`: 500 (not in the registry; the body is only code and correlationId).\n`rate_limited` is mapped but no rate limiter exists yet.",
+            "enum": [
+              "request_malformed",
+              "auth.token_missing",
+              "auth.token_malformed",
+              "auth.token_invalid",
+              "auth.token_expired",
+              "auth.session_invalid",
+              "auth.forbidden",
+              "auth.forbidden_role",
+              "auth.forbidden_scope",
+              "auth.device_revoked",
+              "not_found",
+              "manifest_changed",
+              "submission_generation_stale",
+              "submission_version_conflict",
+              "submission_already_finalized",
+              "request_in_progress",
+              "submission_expired",
+              "payload_too_large",
+              "unsupported_media_type",
+              "validation_failed",
+              "photo_count_out_of_range",
+              "capture_context_immutable",
+              "idempotency_key_reused",
+              "image_hash_mismatch",
+              "submission_incomplete",
+              "submission_quarantined",
+              "rate_limited",
+              "auth.unavailable",
+              "internal_error"
+            ],
+            "type": "string"
+          },
+          "correlationId": {
+            "description": "Echo of X-Correlation-Id (8 to 64 characters of A-Z a-z 0-9 _ -) or a generated id.",
+            "type": "string"
+          },
+          "details": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ErrorDetails"
+              }
+            ],
+            "description": "A whitelist of non-sensitive fields; never present on auth.* codes."
+          }
+        },
+        "required": [
+          "code",
+          "correlationId"
+        ],
+        "type": "object"
+      },
+      "ErrorDetails": {
+        "properties": {
+          "clientId": {
+            "description": "Only on a few codes; lowercase UUID v4.",
+            "type": "string"
+          },
+          "clientImageId": {
+            "description": "Lowercase UUID.",
+            "type": "string"
+          },
+          "currentGeneration": {
+            "type": "integer"
+          },
+          "currentSubmissionVersion": {
+            "type": "integer"
+          },
+          "divisionId": {
+            "type": "string"
+          },
+          "estateId": {
+            "type": "string"
+          },
+          "restartAllowed": {
+            "description": "True when a restart of an expired submission is allowed.",
+            "type": "boolean"
+          },
+          "retryAfterSeconds": {
+            "description": "Seconds, on `auth.unavailable` (also sent as the Retry-After header).",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "evidence_pending",
+              "quarantined",
+              "expired",
+              "finalized"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "FinalizeBody": {
+        "properties": {
+          "generation": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "manifestVersion": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "submissionVersion": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "generation",
+          "manifestVersion",
+          "submissionVersion"
+        ],
+        "type": "object"
+      },
+      "FinalizeImage": {
+        "properties": {
+          "clientImageId": {
+            "type": "string"
+          },
+          "imageId": {
+            "description": "Business id issued by Capture.",
+            "example": "IMG-000001",
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientImageId",
+          "imageId"
+        ],
+        "type": "object"
+      },
+      "FinalizeResponse": {
+        "properties": {
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/FinalizeImage"
+            },
+            "type": "array"
+          },
+          "observationId": {
+            "description": "Business id issued by Capture.",
+            "example": "OBS-000001",
+            "type": "string"
+          },
+          "revisionId": {
+            "example": "OBSR-000001-1",
+            "type": "string"
+          },
+          "revisionNumber": {
+            "enum": [
+              1
+            ],
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "finalized"
+            ],
+            "type": "string"
+          },
+          "submittedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "observationId",
+          "revisionId",
+          "revisionNumber",
+          "state",
+          "submittedAt",
+          "images"
+        ],
+        "type": "object"
+      },
+      "ImageDeclaration": {
+        "properties": {
+          "clientImageId": {
+            "description": "Lowercase UUID v4 chosen by the phone.",
+            "example": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+            "type": "string"
+          },
+          "contentType": {
+            "description": "PROVISIONAL: only `image/jpeg` can be uploaded in this draft.",
+            "example": "image/jpeg",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "64 lowercase hex characters, SHA-256 of the photo bytes.",
+            "example": "0000000000000000000000000000000000000000000000000000000000000000",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "Exact byte length of the photo (PROVISIONAL cap on upload: 15 MiB).",
+            "example": 123456,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clientImageId",
+          "contentType",
+          "sizeBytes",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "LocationBody": {
+        "properties": {
+          "accuracyMeters": {
+            "example": 12,
+            "minimum": 0,
+            "type": "number"
+          },
+          "lat": {
+            "example": 0.5,
+            "maximum": 90,
+            "minimum": -90,
+            "type": "number"
+          },
+          "lng": {
+            "example": -30.5,
+            "maximum": 180,
+            "minimum": -180,
+            "type": "number"
+          },
+          "source": {
+            "description": "Only `device` in P0.",
+            "enum": [
+              "device"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "lat",
+          "lng",
+          "accuracyMeters",
+          "source"
+        ],
+        "type": "object"
+      },
+      "PutSubmissionBody": {
+        "properties": {
+          "capturedAt": {
+            "description": "ISO 8601 with an explicit offset (Z or +hh:mm); offset within -14:00..+14:00.",
+            "example": "2026-12-01T08:30:00+05:30",
+            "format": "date-time",
+            "type": "string"
+          },
+          "catalogVersion": {
+            "type": "string"
+          },
+          "details": {
+            "additionalProperties": true,
+            "description": "Opaque JSON object, at most 64 KiB (PROVISIONAL technical guard).",
+            "nullable": true,
+            "type": "object"
+          },
+          "divisionId": {
+            "example": "0a1b2c3d-0000-4000-8000-00000000d001",
+            "format": "uuid",
+            "type": "string"
+          },
+          "estateId": {
+            "description": "UUID structure (ID-14, provisional); stored lowercase. A replace must equal the stored value.",
+            "example": "0a1b2c3d-0000-4000-8000-00000000e001",
+            "format": "uuid",
+            "type": "string"
+          },
+          "expectedSubmissionVersion": {
+            "description": "REPLACE only; see generation.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "generation": {
+            "description": "REPLACE only, and only together with expectedSubmissionVersion (one without the other is 400). Omit both for an initial create.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "images": {
+            "description": "The photo manifest; the photo count must be within the configured limits (provisional: exactly 1).",
+            "items": {
+              "$ref": "#/components/schemas/ImageDeclaration"
+            },
+            "type": "array"
+          },
+          "location": {
+            "$ref": "#/components/schemas/LocationBody"
+          },
+          "notes": {
+            "maxLength": 500,
+            "nullable": true,
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "suspectedDiseaseId": {
+            "type": "string"
+          },
+          "symptomIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "estateId",
+          "divisionId",
+          "capturedAt",
+          "location",
+          "catalogVersion",
+          "suspectedDiseaseId",
+          "symptomIds",
+          "severity",
+          "images"
+        ],
+        "type": "object"
+      },
+      "Receipt": {
+        "properties": {
+          "clientId": {
+            "example": "3f2504e0-4f89-4d3a-9a0c-0305e82c3301",
+            "type": "string"
+          },
+          "divisionId": {
+            "type": "string"
+          },
+          "estateId": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "UTC. Null only for a finalized submission whose pending row is gone (no column keeps the expiry). A client must treat it as nullable.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "generation": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptImage"
+            },
+            "type": "array"
+          },
+          "manifestVersion": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "observationId": {
+            "description": "Null until finalized.",
+            "example": "OBS-000001",
+            "nullable": true,
+            "type": "string"
+          },
+          "restartAllowed": {
+            "type": "boolean"
+          },
+          "revisionId": {
+            "description": "Null until finalized.",
+            "example": "OBSR-000001-1",
+            "nullable": true,
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "evidence_pending",
+              "quarantined",
+              "expired",
+              "finalized"
+            ],
+            "type": "string"
+          },
+          "submissionVersion": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clientId",
+          "state",
+          "generation",
+          "submissionVersion",
+          "manifestVersion",
+          "estateId",
+          "divisionId",
+          "images",
+          "expiresAt",
+          "restartAllowed",
+          "observationId",
+          "revisionId"
+        ],
+        "type": "object"
+      },
+      "ReceiptImage": {
+        "properties": {
+          "clientImageId": {
+            "type": "string"
+          },
+          "imageId": {
+            "description": "IMG- business id once finalized, otherwise null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "declared",
+              "validated",
+              "rejected",
+              "deleted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientImageId",
+          "status",
+          "imageId"
+        ],
+        "type": "object"
+      },
+      "UploadResponse": {
+        "properties": {
+          "clientImageId": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "manifestVersion": {
+            "type": "integer"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "validated"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientImageId",
+          "status",
+          "sizeBytes",
+          "sha256",
+          "generation",
+          "manifestVersion"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "bearerFormat": "JWT",
+        "description": "Access token issued by Identity (RS256). Issuer, audience and signing keys are PROVISIONAL.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "contact": {},
+    "description": "DRAFT description of the four IMPLEMENTED Capture operations, generated from the code. It is not an agreed contract and not an approval of anything it mentions.\n\n- These routes are NOT served by the production application yet (activation is slice B7); they run only in tests and in the local development harness.\n- Authentication is a bearer access token from Identity (RS256). There is no real Identity adapter yet (slice B6).\n- PROVISIONAL (ID-13): the permission names, the 15 MiB photo cap, `image/jpeg` only, the lowercase-UUID-v4 form of Idempotency-Key, and every time limit.\n- NOT described here: history/detail, event pull, restart and quarantine routes (proposed only, no code).",
+    "title": "Capture service: Capture API (DRAFT, not an agreed contract)",
+    "version": "0.0.0-draft"
+  },
+  "openapi": "3.0.0",
+  "paths": {
+    "/api/v1/pending-submissions/{clientId}": {
+      "get": {
+        "description": "The receipt in every state (evidence_pending, quarantined, expired, finalized). Read only: no idempotency key, no write. After the pending row is gone the answer comes from the permanent record; `expiresAt` is then null for a finalized submission.\n\nPermission (PROVISIONAL, ID-13): `capture.observation.submit`. OPEN RULING: the working specification calls the read permission open; DTOs draft 6 names `submit` for this route. Scope: the stored estate/division pair only (an unknown clientId is 404 and never reaches Identity).",
+        "operationId": "getPendingSubmissionReceipt",
+        "parameters": [
+          {
+            "description": "Chosen by the phone: lowercase UUID v4. An unknown id and another user's id are both 404 `not_found`.",
+            "in": "path",
+            "name": "clientId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional, 8 to 64 characters of A-Z a-z 0-9 _ -. Echoed in the response header and in every error body; a missing or invalid value is replaced by a generated id.",
+            "in": "header",
+            "name": "X-Correlation-Id",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 8,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "The receipt. `expiresAt` is nullable here (and only here)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `request_malformed`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.token_missing`, `auth.token_malformed`, `auth.token_invalid`, `auth.token_expired`, `auth.session_invalid`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.forbidden`, `auth.forbidden_role`, `auth.forbidden_scope`, `auth.device_revoked`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `not_found`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unhandled failure: body is only `{ code: \"internal_error\", correlationId }` (this code is not in the error registry)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.unavailable`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait (5).",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read the receipt of a pending submission (route 5)",
+        "tags": [
+          "Capture (DRAFT, not an agreed contract)"
+        ]
+      },
+      "put": {
+        "description": "Initial create (no `generation`, no `expectedSubmissionVersion`): 201. Replace (both present): 200. A replace-shaped request for an unknown clientId is 404 and never reaches Identity.\n\nPermission (PROVISIONAL, ID-13): `capture.observation.submit`. Scope: the stored estate/division pair; for an initial create only, the pair in the body. A replace must keep the stored pair (422 `capture_context_immutable`).\n\nContent-Type must be `application/json` (parameters such as charset are allowed), otherwise 415. JSON bodies are limited to 256 kb (413).",
+        "operationId": "putPendingSubmission",
+        "parameters": [
+          {
+            "description": "Chosen by the phone: lowercase UUID v4. An unknown id and another user's id are both 404 `not_found`.",
+            "in": "path",
+            "name": "clientId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Scoped to the user and the operation; a request with the same key and the same content replays the stored answer while it is still current, the same key with different content is 422 `idempotency_key_reused`, the same key while the first call runs is 409 `request_in_progress`. PROVISIONAL: the header grammar allows 16 to 128 characters, but in practice (pipeline step 7) the value must be a lowercase UUID v4, otherwise 400 `request_malformed` (open point). Keys are kept 14 days (provisional).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional, 8 to 64 characters of A-Z a-z 0-9 _ -. Echoed in the response header and in every error body; a missing or invalid value is replaced by a generated id.",
+            "in": "header",
+            "name": "X-Correlation-Id",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 8,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutSubmissionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateReplaceReceipt"
+                }
+              }
+            },
+            "description": "Replace. The receipt (a replay of a stored replace answer is also 200 while it is still current)."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateReplaceReceipt"
+                }
+              }
+            },
+            "description": "Initial create. The receipt (a replay of a stored create answer is also 201 while it is still current)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `request_malformed`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.token_missing`, `auth.token_malformed`, `auth.token_invalid`, `auth.token_expired`, `auth.session_invalid`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.forbidden`, `auth.forbidden_role`, `auth.forbidden_scope`, `auth.device_revoked`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `not_found`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `submission_generation_stale`, `submission_version_conflict`, `manifest_changed`, `submission_already_finalized`, `request_in_progress`."
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `submission_expired`."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `payload_too_large`."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `unsupported_media_type`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `validation_failed`, `photo_count_out_of_range`, `capture_context_immutable`, `idempotency_key_reused`, `submission_quarantined`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unhandled failure: body is only `{ code: \"internal_error\", correlationId }` (this code is not in the error registry)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.unavailable`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait (5).",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create or replace a pending submission (route 1)",
+        "tags": [
+          "Capture (DRAFT, not an agreed contract)"
+        ]
+      }
+    },
+    "/api/v1/pending-submissions/{clientId}/finalize": {
+      "post": {
+        "description": "Creates the observation and its first revision when every declared photo is validated. 201 on the first success, 200 on a replay with the same ids (after current authorization is checked again).\n\nPermission (PROVISIONAL, ID-13): `capture.observation.submit`. Scope: the stored estate/division pair only (an unknown clientId is 404 and never reaches Identity).\n\nContent-Type must be `application/json` (parameters such as charset are allowed), otherwise 415. JSON bodies are limited to 256 kb (413). Unknown body fields are 400; a missing or non-integer field is 422 `validation_failed`.",
+        "operationId": "finalizePendingSubmission",
+        "parameters": [
+          {
+            "description": "Chosen by the phone: lowercase UUID v4. An unknown id and another user's id are both 404 `not_found`.",
+            "in": "path",
+            "name": "clientId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Scoped to the user and the operation; a request with the same key and the same content replays the stored answer while it is still current, the same key with different content is 422 `idempotency_key_reused`, the same key while the first call runs is 409 `request_in_progress`. PROVISIONAL: the header grammar allows 16 to 128 characters, but in practice (pipeline step 7) the value must be a lowercase UUID v4, otherwise 400 `request_malformed` (open point). Keys are kept 14 days (provisional).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional, 8 to 64 characters of A-Z a-z 0-9 _ -. Echoed in the response header and in every error body; a missing or invalid value is replaced by a generated id.",
+            "in": "header",
+            "name": "X-Correlation-Id",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 8,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinalizeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinalizeResponse"
+                }
+              }
+            },
+            "description": "Replay: the same ids as the first success."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinalizeResponse"
+                }
+              }
+            },
+            "description": "Finalized now."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `request_malformed`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.token_missing`, `auth.token_malformed`, `auth.token_invalid`, `auth.token_expired`, `auth.session_invalid`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.forbidden`, `auth.forbidden_role`, `auth.forbidden_scope`, `auth.device_revoked`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `not_found`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `submission_generation_stale`, `manifest_changed`, `submission_version_conflict`, `request_in_progress`."
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `submission_expired`."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `payload_too_large`."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `unsupported_media_type`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `validation_failed`, `photo_count_out_of_range`, `submission_incomplete`, `submission_quarantined`, `idempotency_key_reused`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unhandled failure: body is only `{ code: \"internal_error\", correlationId }` (this code is not in the error registry)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.unavailable`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait (5).",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Finalize a pending submission (route 4)",
+        "tags": [
+          "Capture (DRAFT, not an agreed contract)"
+        ]
+      }
+    },
+    "/api/v1/pending-submissions/{clientId}/images/{clientImageId}": {
+      "put": {
+        "description": "The request body is the raw photo bytes (streamed, never parsed). PROVISIONAL limits: `image/jpeg` only, at most 15 MiB (a larger `Content-Length` is 413 before any byte is read), content check by the leading bytes only (no decode, no EXIF handling). `Content-Type` must be exactly `image/jpeg` (no parameters) and, with `Content-Length`, must equal the declaration in the manifest; a different type or length is 422 `image_hash_mismatch` (retryable), an unsupported type is 415. The SHA-256 and the size are measured while streaming; a mismatch is 422 `image_hash_mismatch`, a failed content check quarantines the submission (422 `submission_quarantined`).\n\nThis route exists in a composition only when an object-storage port is supplied (no storage adapter is built yet).\n\nPermission (PROVISIONAL, ID-13): `capture.observation.submit`. Scope: the stored estate/division pair only (an unknown clientId is 404 and never reaches Identity).",
+        "operationId": "putPendingSubmissionImage",
+        "parameters": [
+          {
+            "description": "Lowercase UUID v4 of a photo declared in the manifest; an id that is not in the manifest is 404 `not_found`.",
+            "in": "path",
+            "name": "clientImageId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Chosen by the phone: lowercase UUID v4. An unknown id and another user's id are both 404 `not_found`.",
+            "in": "path",
+            "name": "clientId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact byte length of the photo; must equal `sizeBytes` of the declaration. PROVISIONAL maximum 15 MiB (15728640); above it 413 `payload_too_large`.",
+            "in": "header",
+            "name": "Content-Length",
+            "required": true,
+            "schema": {
+              "maximum": 15728640,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Generation of the last receipt, canonical decimal integer >= 1 (no sign, no leading zero). A stale value is 409 `submission_generation_stale`.",
+            "in": "header",
+            "name": "X-Generation",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Manifest version of the last receipt, canonical decimal integer >= 1. A stale value is 409 `manifest_changed`.",
+            "in": "header",
+            "name": "X-Manifest-Version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Scoped to the user and the operation; a request with the same key and the same content replays the stored answer while it is still current, the same key with different content is 422 `idempotency_key_reused`, the same key while the first call runs is 409 `request_in_progress`. PROVISIONAL: the header grammar allows 16 to 128 characters, but in practice (pipeline step 7) the value must be a lowercase UUID v4, otherwise 400 `request_malformed` (open point). Keys are kept 14 days (provisional).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional, 8 to 64 characters of A-Z a-z 0-9 _ -. Echoed in the response header and in every error body; a missing or invalid value is replaced by a generated id.",
+            "in": "header",
+            "name": "X-Correlation-Id",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 8,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "description": "The raw JPEG bytes (Content-Type: image/jpeg). PROVISIONAL: image/jpeg only, at most 15 MiB.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadResponse"
+                }
+              }
+            },
+            "description": "The photo is stored and validated (a replay of a stored answer is also 200 while it is still current)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `request_malformed`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.token_missing`, `auth.token_malformed`, `auth.token_invalid`, `auth.token_expired`, `auth.session_invalid`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.forbidden`, `auth.forbidden_role`, `auth.forbidden_scope`, `auth.device_revoked`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `not_found`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `submission_generation_stale`, `manifest_changed`, `submission_already_finalized`, `request_in_progress`."
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `submission_expired`."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `payload_too_large`."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `unsupported_media_type`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `image_hash_mismatch`, `submission_quarantined`, `idempotency_key_reused`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unhandled failure: body is only `{ code: \"internal_error\", correlationId }` (this code is not in the error registry)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.unavailable`.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait (5).",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Upload one photo (route 3)",
+        "tags": [
+          "Capture (DRAFT, not an agreed contract)"
+        ]
+      }
+    }
+  },
+  "servers": [],
+  "tags": []
+}

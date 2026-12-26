@@ -1,6 +1,14 @@
 import { Controller, Get, Inject } from '@nestjs/common';
+import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CaptureHttpError } from '../../common/errors/error-body';
 import { CAPTURE_PERMISSIONS } from '../capture-api.config';
+import {
+  ApiCaptureAuth,
+  ApiCaptureErrors,
+  ApiClientIdParam,
+  CAPTURE_API_TAG,
+} from '../openapi/capture-openapi.decorators';
+import { Receipt } from '../openapi/capture-openapi.schemas';
 import { CAPTURE_STORE_CONFIG } from '../persistence/db.port';
 import type { CaptureStoreConfig } from '../persistence/store.config';
 import { CaptureRoute } from '../pipeline/capture-route.decorator';
@@ -14,6 +22,7 @@ import { RECEIPT_READER, type ReceiptReader, type SubmissionReceipt } from './re
  * commit age check (state design). The permission is the one DTOs draft 6 names for this route (ruling needed: the
  * working spec calls the read permission open).
  */
+@ApiTags(CAPTURE_API_TAG)
 @Controller('pending-submissions') // the api/v1 prefix is the global prefix (src/common/http/api-prefix.ts)
 export class ReceiptController {
   constructor(
@@ -21,6 +30,17 @@ export class ReceiptController {
     @Inject(CAPTURE_STORE_CONFIG) private readonly config: Pick<CaptureStoreConfig, 'resourceType'>,
   ) {}
 
+  @ApiOperation({
+    operationId: 'getPendingSubmissionReceipt',
+    summary: 'Read the receipt of a pending submission (route 5)',
+    description:
+      'The receipt in every state (evidence_pending, quarantined, expired, finalized). Read only: no idempotency key, no write. After the pending row is gone the answer comes from the permanent record; `expiresAt` is then null for a finalized submission.\n\n' +
+      'Permission (PROVISIONAL, ID-13): `capture.observation.submit`. OPEN RULING: the working specification calls the read permission open; DTOs draft 6 names `submit` for this route. Scope: the stored estate/division pair only (an unknown clientId is 404 and never reaches Identity).',
+  })
+  @ApiCaptureAuth()
+  @ApiClientIdParam()
+  @ApiResponse({ status: 200, description: 'The receipt. `expiresAt` is nullable here (and only here).', type: Receipt })
+  @ApiCaptureErrors(['not_found'])
   @Get(':clientId')
   @CaptureRoute({
     permission: CAPTURE_PERMISSIONS.submit,
