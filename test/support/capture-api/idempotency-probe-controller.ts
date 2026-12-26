@@ -29,7 +29,7 @@ const pairFromHeaders = (request: Request) => {
  * and an atomic completion (a real create plus the stored answer). Not a Capture route; never registered by the
  * module. The create here uses fixed synthetic metadata; the request body only matters for the fingerprint.
  */
-@Controller('api/v1/idempotency-probe')
+@Controller('idempotency-probe') // served under the global prefix: /api/v1/idempotency-probe
 export class IdempotencyProbeController {
   constructor(
     @Inject(IdempotencyService) private readonly service: IdempotencyService,

@@ -13,7 +13,7 @@ import { PendingSubmissionsService } from './pending-submissions.service';
  * application (activation is B7). The pipeline guard runs first: correlation id, strict headers, route parameter,
  * bearer token, current authorization (the stored pair when a fence exists, otherwise the requested pair).
  */
-@Controller('api/v1/pending-submissions')
+@Controller('pending-submissions') // the api/v1 prefix is the global prefix (src/common/http/api-prefix.ts)
 export class PendingSubmissionsController {
   constructor(@Inject(PendingSubmissionsService) private readonly service: PendingSubmissionsService) {}
 

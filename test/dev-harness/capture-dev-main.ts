@@ -1,9 +1,11 @@
 import 'reflect-metadata';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { RequestMethod } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Pool } from 'pg';
+import { applyApiPrefix } from '../../src/common/http/api-prefix';
 import { applyHttpHardening } from '../../src/common/http/http-hardening';
 import { SyntheticFolderStorage } from '../support/capture-api/synthetic-object-storage';
 import { BANNER, DevHarnessRefused, assertLoopbackAddress, evaluateGates } from './dev-gates';
@@ -49,6 +51,8 @@ export async function startDevHarness(env: NodeJS.ProcessEnv, options: { quiet?:
       logger: options.quiet ? false : ['error', 'warn'],
     });
     applyHttpHardening(app);
+    // The same public prefix as the application; only the two harness routes stay outside it (/dev/ping, /dev/token).
+    applyApiPrefix(app, { exclude: [{ path: 'dev/ping', method: RequestMethod.GET }, { path: 'dev/token', method: RequestMethod.POST }] });
     await app.listen(settings.port, settings.host);
     const address = (app.getHttpServer() as Server).address() as AddressInfo;
     assertLoopbackAddress(address.address);

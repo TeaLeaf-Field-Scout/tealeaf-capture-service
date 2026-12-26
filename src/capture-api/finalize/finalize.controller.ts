@@ -13,7 +13,7 @@ import { FinalizeService } from './finalize.service';
  * (activation is B7). The pipeline guard runs first and evaluates the STORED pair only: an unknown clientId, or one
  * that belongs to another user, is the same 404 and never reaches the evaluator (ID-03).
  */
-@Controller('api/v1/pending-submissions')
+@Controller('pending-submissions') // the api/v1 prefix is the global prefix (src/common/http/api-prefix.ts)
 export class FinalizeController {
   constructor(@Inject(FinalizeService) private readonly service: FinalizeService) {}
 

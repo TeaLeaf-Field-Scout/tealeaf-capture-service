@@ -2,6 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { Rs256TokenVerifier } from '../../../src/common/auth/rs256-token-verifier';
+import { applyApiPrefix } from '../../../src/common/http/api-prefix';
 import { applyHttpHardening } from '../../../src/common/http/http-hardening';
 import { DEFAULT_PIPELINE_CONFIG, type CaptureApiPipelineConfig } from '../../../src/capture-api/capture-api.config';
 import {
@@ -92,6 +93,7 @@ export async function createCaptureTestApp(options: CaptureTestOptions = {}): Pr
   }).compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>();
   applyHttpHardening(app);
+  applyApiPrefix(app); // same public paths as main.ts: /api/v1/pending-submissions/...
   await app.init();
   return {
     app,

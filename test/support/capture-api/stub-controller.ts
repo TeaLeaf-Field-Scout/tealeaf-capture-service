@@ -23,7 +23,7 @@ const requestedPairFromHeaders = (request: Request) => {
  * TEST ONLY stub of the pipeline: not part of the module, never registered by production code. Every route
  * answers with what the pipeline parsed, so tests can see exactly what a handler would receive.
  */
-@Controller('api/v1/pending-submissions')
+@Controller('pending-submissions') // served under the global prefix: /api/v1/pending-submissions
 export class StubPipelineController {
   @Put(':clientId')
   @CaptureRoute({
