@@ -5,7 +5,7 @@ import {
   EvaluatorDeviceRevokedError,
   EvaluatorSessionInvalidError,
 } from '../../src/authorization/domain/evaluator.types';
-import { InMemoryKeyResolver } from '../../src/common/auth/key-provider';
+import { InMemoryKeyResolver } from '../support/capture-api/in-memory-key-resolver';
 import { Rs256TokenVerifier } from '../../src/common/auth/rs256-token-verifier';
 import { CAPTURE_PERMISSIONS } from '../../src/capture-api/capture-api.config';
 

@@ -58,6 +58,19 @@ describe('B2 isolation', () => {
     expect(offenders).toEqual([]);
   });
 
+  // B7 (PROVISIONAL): the composition module and the flag-consistency check exist but are NOT registered in the deployed
+  // application. The deployed AppModule has no Capture routes.
+  it('AppModule does not import CaptureCompositionModule or the flag-consistency check, and does not reach them', () => {
+    const appModule = join(SRC, 'app.module.ts');
+    const text = readFileSync(appModule, 'utf8');
+    expect(text).not.toMatch(
+      /CaptureCompositionModule|capture-composition|capture-flag|captureFlagCheckProvider|captureApiEnabledFromEnvironment|assertCaptureFlagMatches|CAPTURE_API_ENABLED/,
+    );
+    const slash = (f: string) => f.replace(/\\/g, '/');
+    const reached = [...closure([appModule, join(SRC, 'main.ts')])].map(slash);
+    expect(reached.filter((f) => /\/capture-composition\//.test(f) || f.endsWith('/config/capture-flag.ts'))).toEqual([]);
+  });
+
   it('no non-spec file under src imports from test/ or a synthetic adapter of B2', () => {
     const files = walk(SRC).filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts'));
     const offenders = files.filter((f) =>

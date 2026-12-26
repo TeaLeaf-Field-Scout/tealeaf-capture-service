@@ -8,7 +8,7 @@ import {
   type EvaluatorRequest,
   EvaluatorTransportError,
 } from '../../../src/authorization/domain/evaluator.types';
-import { InMemoryKeyResolver } from '../../../src/common/auth/key-provider';
+import { InMemoryKeyResolver } from './in-memory-key-resolver';
 import type {
   StoredPair,
   StoredPairResolver,
