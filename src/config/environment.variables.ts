@@ -30,9 +30,28 @@ const toBoolean = ({ value }: { value: unknown }): unknown =>
 const isStorageEnabled = (env: EnvironmentVariables): boolean =>
   env.STORAGE_ENABLED === true;
 
+const isCaptureEnabled = (env: EnvironmentVariables): boolean =>
+  env.CAPTURE_API_ENABLED === true;
+
+// A URL variable is checked when the Capture API is enabled and the variable is present. https only, and no
+// user:password@ part (the host part may not contain "@").
+const isCaptureUrlToCheck = (env: EnvironmentVariables, value: unknown): boolean =>
+  isCaptureEnabled(env) && value !== undefined;
+const HTTPS_URL_WITHOUT_USERINFO = /^https:\/\/[^\s@/?#]+(?:[/?#]\S*)?$/;
+// Comma-separated list, every item non-empty.
+const NON_EMPTY_COMMA_LIST = /^\s*[^,\s]+(?:\s*,\s*[^,\s]+)*\s*$/;
+
+// PROVISIONAL defaults of the Capture API settings (names and values pending the Team Leader's answer).
+// The upload cap mirrors DEFAULT_UPLOAD_CONFIG.maxPhotoBytes of src/capture-api (a spec checks they are equal);
+// it is repeated here because this file must not import the Capture module.
+export const DEFAULT_IDENTITY_JWKS_CACHE_SECONDS = 300;
+export const DEFAULT_CAPTURE_UPLOAD_MAX_BYTES = 15 * 1024 * 1024;
+const CAPTURE_UPLOAD_MAX_BYTES_CAP = 100 * 1024 * 1024;
+
 /**
  * Environment contract of the Capture service.
  * Object storage settings are validated only when STORAGE_ENABLED=true.
+ * Capture API (identity) settings are validated only when CAPTURE_API_ENABLED=true.
  */
 export class EnvironmentVariables {
   @IsIn(['development', 'test', 'production'])
@@ -58,6 +77,57 @@ export class EnvironmentVariables {
   @Transform(toBoolean)
   @IsBoolean()
   SWAGGER_ENABLED?: boolean;
+
+  // Capture API composition (PROVISIONAL names and values; the Identity contract is not final). Off by default. The
+  // deployed application does not register the composition and does not read this variable. When a composition is
+  // registered it must come from the REAL process environment (shell or container), not only from a .env file: see
+  // capture-flag.ts. An invalid value fails validation, naming only this variable.
+  @Transform(toBoolean)
+  @IsBoolean()
+  CAPTURE_API_ENABLED: boolean = false;
+
+  @ValidateIf(isCaptureEnabled)
+  @IsString()
+  @IsNotEmpty()
+  IDENTITY_TOKEN_ISSUER?: string;
+
+  // Comma-separated list of accepted audiences.
+  @ValidateIf(isCaptureEnabled)
+  @IsString()
+  @Matches(NON_EMPTY_COMMA_LIST)
+  IDENTITY_TOKEN_AUDIENCE?: string;
+
+  // https only, no user:password@ part. Optional outside production (a placeholder is used, with a warning);
+  // required in production when the Capture API is enabled (checked in validateEnvironment).
+  @ValidateIf(isCaptureUrlToCheck)
+  @IsString()
+  @Matches(HTTPS_URL_WITHOUT_USERINFO)
+  IDENTITY_JWKS_URL?: string;
+
+  @ValidateIf(isCaptureUrlToCheck)
+  @IsString()
+  @Matches(HTTPS_URL_WITHOUT_USERINFO)
+  IDENTITY_EVALUATOR_URL?: string;
+
+  @Transform(toInt)
+  @IsInt()
+  @Min(1)
+  @Max(86400)
+  IDENTITY_JWKS_CACHE_SECONDS: number = DEFAULT_IDENTITY_JWKS_CACHE_SECONDS;
+
+  // Optional: when absent the verifier's own default applies.
+  @IsOptional()
+  @Transform(toInt)
+  @IsInt()
+  @Min(0)
+  @Max(300)
+  CAPTURE_TOKEN_CLOCK_TOLERANCE_SECONDS?: number;
+
+  @Transform(toInt)
+  @IsInt()
+  @Min(1)
+  @Max(CAPTURE_UPLOAD_MAX_BYTES_CAP)
+  CAPTURE_UPLOAD_MAX_BYTES: number = DEFAULT_CAPTURE_UPLOAD_MAX_BYTES;
 
   // Photo limits per observation. Proposal, not approved; photo size and EXIF are still open.
   @Transform(toInt)
@@ -127,6 +197,18 @@ export function validateEnvironment(
   );
   if (crossField) {
     throw new Error(`Invalid environment configuration. ${crossField}`);
+  }
+  // In production an enabled Capture API needs both Identity URLs; the names are listed, never the values.
+  if (instance.CAPTURE_API_ENABLED === true && instance.NODE_ENV === 'production') {
+    const missing = [
+      ...(instance.IDENTITY_JWKS_URL === undefined ? ['IDENTITY_JWKS_URL'] : []),
+      ...(instance.IDENTITY_EVALUATOR_URL === undefined ? ['IDENTITY_EVALUATOR_URL'] : []),
+    ];
+    if (missing.length > 0) {
+      throw new Error(
+        `Invalid environment configuration. With CAPTURE_API_ENABLED in production these variables are required (values are not shown): ${missing.join(', ')}`,
+      );
+    }
   }
   // Swagger default: on, except in production.
   instance.SWAGGER_ENABLED ??= instance.NODE_ENV !== 'production';
