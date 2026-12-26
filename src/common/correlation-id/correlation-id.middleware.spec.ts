@@ -64,3 +64,70 @@ describe('correlationIdMiddleware', () => {
     expect(ids.size).toBe(50);
   });
 });
+
+describe('correlationIdMiddleware applied twice (main.ts and the Capture module)', () => {
+  function runTwice(headerValue?: string) {
+    const req = {
+      headers:
+        headerValue === undefined ? {} : { 'x-correlation-id': headerValue },
+    } as unknown as Request;
+    const setHeader = jest.fn();
+    const res = { setHeader } as unknown as Response;
+    const next = jest.fn() as unknown as NextFunction;
+    correlationIdMiddleware(req, res, next);
+    const first = (req as CorrelationIdRequest).correlationId;
+    correlationIdMiddleware(req, res, next);
+    const second = (req as CorrelationIdRequest).correlationId;
+    return { first, second, setHeader, next: next as unknown as jest.Mock };
+  }
+
+  it('gives a request without an id ONE id, not two', () => {
+    const { first, second, setHeader, next } = runTwice();
+    expect(first).toMatch(UUID);
+    expect(second).toBe(first);
+    expect(setHeader.mock.calls).toEqual([
+      [CORRELATION_ID_HEADER, first],
+      [CORRELATION_ID_HEADER, first],
+    ]);
+    expect(next).toHaveBeenCalledTimes(2);
+  });
+
+  it('replaces an invalid incoming id once, then reuses the replacement', () => {
+    const { first, second, setHeader } = runTwice('bad id with spaces!');
+    expect(first).toMatch(UUID);
+    expect(second).toBe(first);
+    expect(setHeader).toHaveBeenLastCalledWith(CORRELATION_ID_HEADER, first);
+  });
+
+  it('keeps a valid incoming id through both runs', () => {
+    const { first, second } = runTwice('abc12345-valid_ID');
+    expect(first).toBe('abc12345-valid_ID');
+    expect(second).toBe('abc12345-valid_ID');
+  });
+
+  it('reuses a valid id already on the request object, and ignores the client header in that case', () => {
+    const req = {
+      correlationId: 'server-set-id-1',
+      headers: { 'x-correlation-id': 'client-header-id' },
+    } as unknown as Request;
+    const setHeader = jest.fn();
+    const next = jest.fn() as unknown as NextFunction;
+    correlationIdMiddleware(req, { setHeader } as unknown as Response, next);
+    expect((req as CorrelationIdRequest).correlationId).toBe('server-set-id-1');
+    expect(setHeader).toHaveBeenCalledWith(CORRELATION_ID_HEADER, 'server-set-id-1');
+  });
+
+  it.each([
+    ['invalid format', 'bad id!'],
+    ['too short', 'abc'],
+    ['not a string', 12345678],
+  ])('does not trust an invalid id already on the request object (%s)', (_label, preset) => {
+    const req = { correlationId: preset, headers: {} } as unknown as Request;
+    const setHeader = jest.fn();
+    const next = jest.fn() as unknown as NextFunction;
+    correlationIdMiddleware(req, { setHeader } as unknown as Response, next);
+    const id = (req as CorrelationIdRequest).correlationId;
+    expect(id).toMatch(UUID);
+    expect(setHeader).toHaveBeenCalledWith(CORRELATION_ID_HEADER, id);
+  });
+});

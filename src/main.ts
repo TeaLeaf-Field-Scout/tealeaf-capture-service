@@ -2,12 +2,13 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { correlationIdMiddleware } from './common/correlation-id/correlation-id.middleware';
 import { applyApiPrefix } from './common/http/api-prefix';
 import { applyHttpHardening } from './common/http/http-hardening';
+import { setupSwagger } from './common/http/swagger';
 import { createRequestLoggingMiddleware } from './common/logging/request-logging.middleware';
+import { runBootstrap } from './common/startup/run-bootstrap';
 import type { EnvironmentVariables } from './config/environment.variables';
 
 async function bootstrap() {
@@ -30,17 +31,10 @@ async function bootstrap() {
   // Closes the database pool on SIGTERM/SIGINT.
   app.enableShutdownHooks();
 
-  // Swagger is served at /api/docs (outside the api/v1 prefix).
-  const document = SwaggerModule.createDocument(
-    app,
-    new DocumentBuilder()
-      .setTitle('Capture service')
-      .setVersion('0.0.1')
-      .build(),
-  );
-  SwaggerModule.setup('api/docs', app, document);
-
   const config = app.get(ConfigService<EnvironmentVariables, true>);
+  // Swagger (health routes only) at /api/docs, outside the api/v1 prefix. SWAGGER_ENABLED is read here and nowhere else.
+  setupSwagger(app, config.get('SWAGGER_ENABLED', { infer: true }) === true);
+
   await app.listen(config.get('PORT', { infer: true }));
 }
-void bootstrap();
+void runBootstrap(bootstrap);

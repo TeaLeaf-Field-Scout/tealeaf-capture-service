@@ -4,6 +4,7 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsOptional,
   IsString,
   Matches,
   Max,
@@ -50,6 +51,13 @@ export class EnvironmentVariables {
   @Transform(toBoolean)
   @IsBoolean()
   STORAGE_ENABLED: boolean = false;
+
+  // Swagger UI at /api/docs (health routes only). Optional; when absent it is true unless NODE_ENV is production
+  // (applied by validateEnvironment, because a default cannot depend on NODE_ENV). An empty value is invalid.
+  @IsOptional()
+  @Transform(toBoolean)
+  @IsBoolean()
+  SWAGGER_ENABLED?: boolean;
 
   // Photo limits per observation. Proposal, not approved; photo size and EXIF are still open.
   @Transform(toInt)
@@ -120,5 +128,7 @@ export function validateEnvironment(
   if (crossField) {
     throw new Error(`Invalid environment configuration. ${crossField}`);
   }
+  // Swagger default: on, except in production.
+  instance.SWAGGER_ENABLED ??= instance.NODE_ENV !== 'production';
   return instance;
 }

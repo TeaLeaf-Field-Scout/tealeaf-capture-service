@@ -66,6 +66,43 @@ describe('validateEnvironment', () => {
     ).not.toThrow();
   });
 
+  describe('SWAGGER_ENABLED', () => {
+    it('defaults to false in production', () => {
+      expect(validateEnvironment({ ...validBase, NODE_ENV: 'production' }).SWAGGER_ENABLED).toBe(false);
+    });
+
+    it.each(['development', 'test'])('defaults to true when NODE_ENV is %s', (nodeEnv) => {
+      expect(validateEnvironment({ ...validBase, NODE_ENV: nodeEnv }).SWAGGER_ENABLED).toBe(true);
+    });
+
+    it('can be switched on explicitly in production', () => {
+      const env = validateEnvironment({ ...validBase, NODE_ENV: 'production', SWAGGER_ENABLED: 'true' });
+      expect(env.SWAGGER_ENABLED).toBe(true);
+    });
+
+    it('can be switched off explicitly outside production', () => {
+      expect(validateEnvironment({ ...validBase, SWAGGER_ENABLED: 'false' }).SWAGGER_ENABLED).toBe(false);
+      expect(validateEnvironment({ ...validBase, NODE_ENV: 'test', SWAGGER_ENABLED: 'false' }).SWAGGER_ENABLED).toBe(false);
+    });
+
+    it.each([
+      ['empty', ''],
+      ['not a boolean', 'maybe'],
+      ['a number', '1'],
+    ])('rejects an invalid value (%s) and names only the variable', (_label, value) => {
+      let message = '';
+      try {
+        validateEnvironment({ ...validBase, SWAGGER_ENABLED: value });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toContain('SWAGGER_ENABLED');
+      if (value.length > 0) {
+        expect(message).not.toContain(value);
+      }
+    });
+  });
+
   it('never includes variable values in the error message', () => {
     const secretLooking = 'super-secret-value-123';
     let message = '';
