@@ -5,6 +5,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
 import { correlationIdMiddleware } from './../src/common/correlation-id/correlation-id.middleware';
+import { applyApiPrefix } from './../src/common/http/api-prefix';
 import {
   BODY_LIMIT,
   applyHttpHardening,
@@ -24,19 +25,20 @@ describe('AppController (e2e)', () => {
     app = moduleFixture.createNestApplication<NestExpressApplication>();
     app.use(correlationIdMiddleware);
     applyHttpHardening(app);
+    applyApiPrefix(app); // as main.ts: the health and root routes are served under /api/v1
     await app.init();
   });
 
-  it('/ (GET)', () => {
+  it('/api/v1 (GET)', () => {
     return request(app.getHttpServer())
-      .get('/')
+      .get('/api/v1')
       .expect(200)
       .expect('Hello World!');
   });
 
-  it('/health/live (GET) needs no dependencies', () => {
+  it('/api/v1/health/live (GET) needs no dependencies', () => {
     return request(app.getHttpServer())
-      .get('/health/live')
+      .get('/api/v1/health/live')
       .expect(200)
       .expect({ status: 'ok' });
   });
@@ -47,14 +49,14 @@ describe('AppController (e2e)', () => {
 
     it('is generated when missing', async () => {
       const res = await request(app.getHttpServer())
-        .get('/health/live')
+        .get('/api/v1/health/live')
         .expect(200);
       expect(res.headers['x-correlation-id']).toMatch(uuid);
     });
 
     it('echoes a valid incoming id', async () => {
       const res = await request(app.getHttpServer())
-        .get('/health/live')
+        .get('/api/v1/health/live')
         .set('X-Correlation-Id', 'client-id_12345')
         .expect(200);
       expect(res.headers['x-correlation-id']).toBe('client-id_12345');
@@ -62,7 +64,7 @@ describe('AppController (e2e)', () => {
 
     it('replaces an invalid incoming id', async () => {
       const res = await request(app.getHttpServer())
-        .get('/health/live')
+        .get('/api/v1/health/live')
         .set('X-Correlation-Id', 'bad id!')
         .expect(200);
       expect(res.headers['x-correlation-id']).not.toBe('bad id!');
@@ -79,14 +81,14 @@ describe('AppController (e2e)', () => {
 
   describe('hardening', () => {
     it('does not send x-powered-by', async () => {
-      const res = await request(app.getHttpServer()).get('/health/live');
+      const res = await request(app.getHttpServer()).get('/api/v1/health/live');
       expect(res.headers['x-powered-by']).toBeUndefined();
     });
 
     it('returns 413 for a JSON body over the limit', async () => {
       expect(BODY_LIMIT).toBe('256kb');
       const res = await request(app.getHttpServer())
-        .post('/')
+        .post('/api/v1')
         .set('Content-Type', 'application/json')
         .send(JSON.stringify({ filler: 'x'.repeat(300 * 1024) }));
       expect(res.status).toBe(413);
@@ -95,7 +97,7 @@ describe('AppController (e2e)', () => {
 
     it('returns 413 for a urlencoded body over the limit', async () => {
       const res = await request(app.getHttpServer())
-        .post('/')
+        .post('/api/v1')
         .type('form')
         .send('filler=' + 'x'.repeat(300 * 1024));
       expect(res.status).toBe(413);
@@ -103,7 +105,7 @@ describe('AppController (e2e)', () => {
 
     it('does not return 413 for a body under the limit', async () => {
       const res = await request(app.getHttpServer())
-        .post('/')
+        .post('/api/v1')
         .send({ small: 'x'.repeat(1024) });
       expect(res.status).not.toBe(413);
     });

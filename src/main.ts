@@ -5,6 +5,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { correlationIdMiddleware } from './common/correlation-id/correlation-id.middleware';
+import { applyApiPrefix } from './common/http/api-prefix';
 import { applyHttpHardening } from './common/http/http-hardening';
 import { createRequestLoggingMiddleware } from './common/logging/request-logging.middleware';
 import type { EnvironmentVariables } from './config/environment.variables';
@@ -18,7 +19,7 @@ async function bootstrap() {
   app.use(createRequestLoggingMiddleware(new Logger('HTTP')));
   // After them, so 413 responses also carry the id and are logged.
   applyHttpHardening(app);
-  app.setGlobalPrefix('api/v1');
+  applyApiPrefix(app);
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

@@ -168,6 +168,7 @@ export class CaptureApiModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
     consumer
       .apply(correlationIdMiddleware)
-      .forRoutes({ path: 'api/v1/{*splat}', method: RequestMethod.ALL });
+      // The global prefix (api/v1) is prepended to middleware paths too: naming it here would give /api/v1/api/v1/...
+      .forRoutes({ path: '{*splat}', method: RequestMethod.ALL });
   }
 }

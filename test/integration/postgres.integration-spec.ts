@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import request from 'supertest';
 import { AppModule } from '../../src/app.module';
+import { applyApiPrefix } from '../../src/common/http/api-prefix';
 import { PG_POOL } from '../../src/infrastructure/database/database.constants';
 import { fixtureHealthcheck } from '../../src/infrastructure/database/schema';
 import { STORAGE_CLIENT } from '../../src/infrastructure/storage/storage.constants';
@@ -103,6 +104,7 @@ suite('PostgreSQL integration (capture_test_db, role capture_runtime)', () => {
         .useValue(null)
         .compile();
       app = moduleRef.createNestApplication();
+      applyApiPrefix(app); // as main.ts
       await app.init();
     });
 
@@ -112,7 +114,7 @@ suite('PostgreSQL integration (capture_test_db, role capture_runtime)', () => {
 
     it('returns 200 with database ok and storage disabled', async () => {
       await request(app.getHttpServer())
-        .get('/health/ready')
+        .get('/api/v1/health/ready')
         .expect(200)
         .expect({
           status: 'ok',

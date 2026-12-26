@@ -45,7 +45,11 @@ The finalized receipt works after the pending row and images are removed because
 1. **Permission.** The working spec says the read permission name is open (ID-13); DTOs draft 6 and the state design say
    `capture.observation.submit` for this route. `submit` is used (one place: the controller); `read_own` stays for `GET /observations`.
 2. **Photos of an expired submission** are shown as `deleted` (DTO example 6); once the pending row is gone, `[]`.
-3. **`expiresAt` of a finalized submission whose pending row is gone** is `null`: no column keeps it (the DTO types it non-null).
+3. **`expiresAt` of a finalized submission whose pending row is gone** is `null`: no column keeps it. The route-5 receipt type
+   (`SubmissionReceipt` in `receipt.reader.ts`, also the return type of `ReceiptController.get`) therefore declares
+   `expiresAt: string | null`; a client must treat it as nullable. DTOs draft 6 still types it as non-null (wording difference
+   reported to the Team Lead; draft 6 is not edited here). The route-1 receipt (`PendingSubmissionReceipt`) always has a pending
+   row and keeps a non-null `expiresAt`. A type-level test (`receipt.types.spec.ts`) pins both.
 4. **No tombstone.** The sweep deletes the pending row at once, so the "30-day tombstone" with `deleted` photos never exists as rows; an
    expired receipt shows `[]` right after the sweep. A tombstone store is a B1/B5 decision.
 5. **Per-image availability** (open item of the spec) is not added. The state the fence keeps for a quarantined submission is read from the pending row.

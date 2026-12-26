@@ -5,7 +5,7 @@ import { CAPTURE_STORE_CONFIG } from '../persistence/db.port';
 import type { CaptureStoreConfig } from '../persistence/store.config';
 import { CaptureRoute } from '../pipeline/capture-route.decorator';
 import { CaptureContext, type CaptureRequestContext } from '../pipeline/request-context';
-import { RECEIPT_READER, type ReceiptReader } from './receipt.reader';
+import { RECEIPT_READER, type ReceiptReader, type SubmissionReceipt } from './receipt.reader';
 
 /**
  * Route 5 of the P0 API: GET /api/v1/pending-submissions/{clientId}, the receipt in every state. Read only: no
@@ -14,7 +14,7 @@ import { RECEIPT_READER, type ReceiptReader } from './receipt.reader';
  * commit age check (state design). The permission is the one DTOs draft 6 names for this route (ruling needed: the
  * working spec calls the read permission open).
  */
-@Controller('api/v1/pending-submissions')
+@Controller('pending-submissions') // the api/v1 prefix is the global prefix (src/common/http/api-prefix.ts)
 export class ReceiptController {
   constructor(
     @Inject(RECEIPT_READER) private readonly reader: ReceiptReader,
@@ -27,7 +27,7 @@ export class ReceiptController {
     params: ['clientId'],
     pair: 'stored_only',
   })
-  async get(@CaptureContext() context: CaptureRequestContext) {
+  async get(@CaptureContext() context: CaptureRequestContext): Promise<SubmissionReceipt> {
     const clientId = context.params.clientId;
     if (!clientId) throw new Error('route 5 needs the clientId parameter');
     const receipt = await this.reader.read({ userId: context.claims.sub, resourceType: this.config.resourceType, clientId });

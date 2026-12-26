@@ -11,7 +11,7 @@ import { UploadService } from './upload.service';
  * guard runs first (stored pair only: an unknown clientId is 404 and never reaches the evaluator). The body is read
  * from the request stream by the service, never parsed and never held whole.
  */
-@Controller('api/v1/pending-submissions')
+@Controller('pending-submissions') // the api/v1 prefix is the global prefix (src/common/http/api-prefix.ts)
 export class UploadController {
   constructor(@Inject(UploadService) private readonly service: UploadService) {}
 
