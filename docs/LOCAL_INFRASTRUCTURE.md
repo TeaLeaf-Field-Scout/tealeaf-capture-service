@@ -4,7 +4,7 @@
 
 A local PostgreSQL database with idempotent provisioning, Drizzle migrations, config validation, Swagger and health endpoints, so the Capture service can run and be tested on one machine. This is a **foundation slice**. No business schema, endpoints, auth or events exist.
 
-**Object storage is NOT part of this slice.** MinIO stopped publishing its official community Docker images, and the storage choice is an open team decision. No fork or third-party image is used. **No storage client package is installed yet.** The `minio` npm package was removed again because it brought 3 high production audit findings (`decode-uri-component`, `query-string`, `stream-json`) and the only fix npm offered was a breaking downgrade. The app keeps only a small storage port and a "disabled" health check (see "Object storage (not part of this slice)").
+**Object storage is NOT part of this slice.** Decision (Team Leader, 26 Dec 2026): MinIO approval is WITHDRAWN (maintenance and supply-chain concerns) and no MinIO or third-party image exception exists. Local development uses the in-memory synthetic storage; a hosted S3-compatible provider (Cloudflare R2 is an UNVERIFIED preferred candidate) is for later shared integration. See `STORAGE_DECISION_RECORD.md`. **No storage client package is installed.** The app keeps only a small storage port and a "disabled" health check (see "Object storage (not part of this slice)").
 
 ## Prerequisites
 
@@ -17,7 +17,7 @@ A local PostgreSQL database with idempotent provisioning, Drizzle migrations, co
 | --- | --- | --- |
 | 3002 | Capture service (Nest app) | localhost |
 | 15433 | PostgreSQL 17.6 (container port 5432) | 127.0.0.1 only |
-| 9000, 9001 | Reserved for object storage (not started) | not in use |
+| 9000, 9001 | SUPERSEDED: no longer reserved (no local storage service; see `STORAGE_DECISION_RECORD.md`) | not in use |
 
 ## First-time setup
 
@@ -86,12 +86,9 @@ Always pass the compose env file explicitly: `docker compose --env-file docker/.
 
 The app has generic `STORAGE_*` settings and a storage port (`BucketReader`), controlled by `STORAGE_ENABLED` (default `false`). While disabled, nothing connects, storage variables are not validated, and `/health/ready` reports `storage: "disabled"`. There is **no storage client library and no concrete adapter**. If `STORAGE_ENABLED=true` is set, the app fails fast at startup with a message naming `STORAGE_ENABLED` (no values), because there is nothing to enable yet.
 
-To enable it later:
+**SUPERSEDED (26 Dec 2026):** the earlier steps here (add a storage compose service, create a bucket and user on a local server) are withdrawn. There is no local storage service and no Compose change. Local development uses the in-memory synthetic storage (tests only). A hosted S3-compatible provider is for later shared integration: see `STORAGE_DECISION_RECORD.md`, `STORAGE_PROVISIONING_RUNBOOK.md` and `STORAGE_SECURITY_POLICY.md`.
 
-1. The team decides the storage service and adds it as a compose service (pinned, official, private, ports bound to 127.0.0.1). The concrete adapter (and its client package, after an audit check) is added together with that decision.
-2. Create the bucket `capture-evidence` (private, no anonymous access).
-3. Create a Capture-specific user whose policy is limited to that bucket: `s3:ListBucket` (and `s3:GetBucketLocation` if needed) on the bucket, and object get/put/delete on `capture-evidence/*` only. The app and tests use only this user, never root credentials.
-4. Set the `STORAGE_*` variables and `STORAGE_ENABLED=true`. Then add integration tests for the bucket check and an object put/get/delete round trip (none exist yet).
+Storage settings (all PROVISIONAL, validated only when `STORAGE_ENABLED=true`, which still fails fast at startup because the adapter is not registered): the existing `STORAGE_ENDPOINT`, `STORAGE_PORT`, `STORAGE_USE_SSL`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY`, `STORAGE_BUCKET`, plus `STORAGE_REGION`, `STORAGE_FORCE_PATH_STYLE`, `STORAGE_REQUEST_TIMEOUT_MS`, `STORAGE_PUT_DEADLINE_MS` and `STORAGE_HEALTH_KEY`. `STORAGE_CLEANUP_ACCESS_KEY` and `STORAGE_CLEANUP_SECRET_KEY` are RESERVED for the future B5 worker; the API fails at startup if either is present.
 
 ## Resetting safely
 

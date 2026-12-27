@@ -8,6 +8,7 @@ import {
   IsString,
   Matches,
   Max,
+  MaxLength,
   Min,
   ValidateIf,
   validateSync,
@@ -47,6 +48,24 @@ const NON_EMPTY_COMMA_LIST = /^\s*[^,\s]+(?:\s*,\s*[^,\s]+)*\s*$/;
 export const DEFAULT_IDENTITY_JWKS_CACHE_SECONDS = 300;
 export const DEFAULT_CAPTURE_UPLOAD_MAX_BYTES = 15 * 1024 * 1024;
 const CAPTURE_UPLOAD_MAX_BYTES_CAP = 100 * 1024 * 1024;
+
+// PROVISIONAL storage timing values (B3). The PUT deadline cap stays below the 120 s upload lease of
+// DEFAULT_STORE_CONFIG (a spec checks it; this file must not import the Capture module).
+export const DEFAULT_STORAGE_REQUEST_TIMEOUT_MS = 5_000;
+export const DEFAULT_STORAGE_PUT_DEADLINE_MS = 90_000;
+export const STORAGE_PUT_DEADLINE_CAP_MS = 110_000;
+
+// Region of the provider (no default: it differs per provider). Lower case letters, digits and hyphens.
+const STORAGE_REGION_PATTERN = /^[a-z0-9-]{1,63}$/;
+// Readiness sentinel key: under "system/", the port's key characters, no ".." and never a 64-hex evidence key.
+const STORAGE_HEALTH_KEY_PATTERN = /^(?!.*\.\.)system(?:\/[A-Za-z0-9_.-]+)+$/;
+// A bare host (no scheme, path, port or user part): DNS labels, an IPv4 address or a bracketed IPv6 loopback.
+const STORAGE_HOST_PATTERN =
+  /^(?:\[::1\]|[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)$/;
+const LOOPBACK_HOST_PATTERN = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+const PLACEHOLDER_CREDENTIAL_PATTERN = /^CHANGE_ME|placeholder/i;
+// RESERVED for the future B5 cleanup worker. The API process must never hold them.
+const RESERVED_CLEANUP_VARIABLES = ['STORAGE_CLEANUP_ACCESS_KEY', 'STORAGE_CLEANUP_SECRET_KEY'] as const;
 
 /**
  * Environment contract of the Capture service.
@@ -173,6 +192,68 @@ export class EnvironmentVariables {
   @IsString()
   @IsNotEmpty()
   STORAGE_BUCKET: string;
+
+  // B3 storage settings (PROVISIONAL names and values; storage is not activated). No region default: it is
+  // provider specific. The path style is explicit for the same reason.
+  @ValidateIf(isStorageEnabled)
+  @IsString()
+  @Matches(STORAGE_REGION_PATTERN)
+  STORAGE_REGION: string;
+
+  @ValidateIf(isStorageEnabled)
+  @Transform(toBoolean)
+  @IsBoolean()
+  STORAGE_FORCE_PATH_STYLE: boolean;
+
+  @ValidateIf(isStorageEnabled)
+  @Transform(toInt)
+  @IsInt()
+  @Min(100)
+  @Max(120_000)
+  STORAGE_REQUEST_TIMEOUT_MS: number = DEFAULT_STORAGE_REQUEST_TIMEOUT_MS;
+
+  @ValidateIf(isStorageEnabled)
+  @Transform(toInt)
+  @IsInt()
+  @Min(1_000)
+  @Max(STORAGE_PUT_DEADLINE_CAP_MS)
+  STORAGE_PUT_DEADLINE_MS: number = DEFAULT_STORAGE_PUT_DEADLINE_MS;
+
+  // Key of the pre-provisioned readiness sentinel (read-only HEAD). Not an evidence key.
+  @ValidateIf(isStorageEnabled)
+  @IsString()
+  @MaxLength(255)
+  @Matches(STORAGE_HEALTH_KEY_PATTERN)
+  STORAGE_HEALTH_KEY: string;
+}
+
+/**
+ * Cross-field storage rules, applied only when STORAGE_ENABLED=true. Returns variable NAMES, never values.
+ * "Hosted" is decided by the endpoint, not by NODE_ENV: any non-loopback host needs TLS and real credentials.
+ */
+function storageProblems(
+  instance: EnvironmentVariables,
+  config: Record<string, unknown>,
+): string[] {
+  if (instance.STORAGE_ENABLED !== true) return [];
+  const problems: string[] = [];
+  const endpoint = instance.STORAGE_ENDPOINT;
+  if (!STORAGE_HOST_PATTERN.test(endpoint)) problems.push('STORAGE_ENDPOINT');
+  const loopback = LOOPBACK_HOST_PATTERN.test(endpoint);
+  const production = instance.NODE_ENV === 'production';
+  if ((!loopback || production) && instance.STORAGE_USE_SSL !== true) {
+    problems.push('STORAGE_USE_SSL');
+  }
+  if (!loopback || production) {
+    if (PLACEHOLDER_CREDENTIAL_PATTERN.test(instance.STORAGE_ACCESS_KEY)) problems.push('STORAGE_ACCESS_KEY');
+    if (PLACEHOLDER_CREDENTIAL_PATTERN.test(instance.STORAGE_SECRET_KEY)) problems.push('STORAGE_SECRET_KEY');
+  }
+  if (instance.STORAGE_PUT_DEADLINE_MS < instance.STORAGE_REQUEST_TIMEOUT_MS) {
+    problems.push('STORAGE_PUT_DEADLINE_MS');
+  }
+  // TLS verification is never switched off.
+  if (config['NODE_TLS_REJECT_UNAUTHORIZED'] === '0') problems.push('NODE_TLS_REJECT_UNAUTHORIZED');
+  return problems;
 }
 
 /**
@@ -189,6 +270,19 @@ export function validateEnvironment(
     const names = errors.map((error) => error.property).join(', ');
     throw new Error(
       `Invalid environment configuration. Missing or invalid variables (values are not shown): ${names}`,
+    );
+  }
+  // The cleanup credentials belong to the future B5 worker; the API process must not hold them (names only).
+  const reserved = RESERVED_CLEANUP_VARIABLES.filter((name) => config[name] !== undefined);
+  if (reserved.length > 0) {
+    throw new Error(
+      `Invalid environment configuration. These variables are reserved for the cleanup worker and must not be set in the API process (values are not shown): ${reserved.join(', ')}`,
+    );
+  }
+  const storage = storageProblems(instance, config);
+  if (storage.length > 0) {
+    throw new Error(
+      `Invalid environment configuration. Invalid storage settings (values are not shown): ${storage.join(', ')}`,
     );
   }
   const crossField = photoLimitProblems(

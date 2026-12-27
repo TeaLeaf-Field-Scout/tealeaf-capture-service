@@ -22,6 +22,7 @@ Foundation only: no schema, no endpoints, no new dependencies. **Every contract 
 - No real implementation and no provider package. `SyntheticObjectStorage` (in memory) is for tests only. Nothing registers `STORAGE_PORT`.
 - Object keys are opaque and come from an `ObjectKeyGenerator`.
 - Unchanged behaviour: `STORAGE_ENABLED` defaults to `false`. If it is `true`, startup fails fast because no adapter exists.
+- Storage decision (26 Dec 2026, Option 3; MinIO withdrawn): see `STORAGE_DECISION_RECORD.md`.
 
 ## Object-key claims (`src/object-claims/`)
 
