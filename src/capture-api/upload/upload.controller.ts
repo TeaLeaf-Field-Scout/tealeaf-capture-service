@@ -33,7 +33,8 @@ export class UploadController {
     description:
       'The request body is the raw photo bytes (streamed, never parsed). PROVISIONAL limits: `image/jpeg` only, at most 15 MiB (a larger `Content-Length` is 413 before any byte is read), content check by the leading bytes only (no decode, no EXIF handling). ' +
       '`Content-Type` must be exactly `image/jpeg` (no parameters) and, with `Content-Length`, must equal the declaration in the manifest; a different type or length is 422 `image_hash_mismatch` (retryable), an unsupported type is 415. The SHA-256 and the size are measured while streaming; a mismatch is 422 `image_hash_mismatch`, a failed content check quarantines the submission (422 `submission_quarantined`).\n\n' +
-      'This route exists in a composition only when an object-storage port is supplied (no storage adapter is built yet).\n\n' +
+      'This route exists in a composition only when an object-storage port is supplied (no storage adapter is registered yet).\n\n' +
+      'Storage failures (PROPOSAL pending the Team Leader\'s contract confirmation): an outage, a timeout, or the service\'s own storage credentials being refused is 503 `storage.unavailable` with a PROVISIONAL `Retry-After` of 5 seconds; it is never an authorization failure. Retrying with the same `Idempotency-Key` can return 409 `request_in_progress` until the 120 s upload lease ends (open item 3 of B2.7).\n\n' +
       'Permission (PROVISIONAL, ID-13): `capture.observation.submit`. Scope: the stored estate/division pair only (an unknown clientId is 404 and never reaches Identity).',
   })
   @ApiCaptureAuth()
@@ -66,6 +67,7 @@ export class UploadController {
     'image_hash_mismatch',
     'submission_quarantined',
     'idempotency_key_reused',
+    'storage.unavailable',
   ])
   @Put(':clientId/images/:clientImageId')
   @CaptureRoute({

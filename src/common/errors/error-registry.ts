@@ -28,6 +28,9 @@ export const ERROR_REGISTRY = {
   submission_quarantined: 422,
   rate_limited: 429,
   'auth.unavailable': 503,
+  // Object storage is unreachable, timed out, or refused the service's own credentials (PROPOSAL pending the
+  // Team Leader's contract confirmation). Never used for an end-user authorization failure.
+  'storage.unavailable': 503,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_REGISTRY;

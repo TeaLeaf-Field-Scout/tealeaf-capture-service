@@ -38,11 +38,12 @@ const EXPECTED: [ErrorCode, number][] = [
   ['submission_quarantined', 422],
   ['rate_limited', 429],
   ['auth.unavailable', 503],
+  ['storage.unavailable', 503],
 ];
 
 describe('error registry parity', () => {
-  it('has exactly the 28 codes', () => {
-    expect(EXPECTED).toHaveLength(28);
+  it('has exactly the 29 codes', () => {
+    expect(EXPECTED).toHaveLength(29);
     expect(Object.keys(ERROR_REGISTRY).sort()).toEqual(
       EXPECTED.map(([code]) => code).sort(),
     );
@@ -140,6 +141,17 @@ describe('CaptureExceptionFilter', () => {
     const res = run(new CaptureHttpError('auth.unavailable'), 'corr-0001');
     expect(res.status).toHaveBeenCalledWith(503);
     expect(res.setHeader).toHaveBeenCalledWith('Retry-After', 5);
+  });
+
+  it('sets Retry-After: 5 (PROVISIONAL) for storage.unavailable and keeps the envelope and correlation id', () => {
+    const res = run(new CaptureHttpError('storage.unavailable'), 'corr-0001');
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.setHeader).toHaveBeenCalledWith('Retry-After', 5);
+    expect(res.json).toHaveBeenCalledWith({ code: 'storage.unavailable', correlationId: 'corr-0001' });
+  });
+
+  it('does not set Retry-After for other codes', () => {
+    expect(run(new CaptureHttpError('not_found'), 'corr-0001').setHeader).not.toHaveBeenCalled();
   });
 
   it('returns a generic 500 and leaks nothing for unknown errors', () => {

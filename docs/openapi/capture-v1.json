@@ -105,7 +105,7 @@
       "ErrorBody": {
         "properties": {
           "code": {
-            "description": "Stable error code. HTTP status of every registry code:\n- `request_malformed`: 400\n- `auth.token_missing`: 401\n- `auth.token_malformed`: 401\n- `auth.token_invalid`: 401\n- `auth.token_expired`: 401\n- `auth.session_invalid`: 401\n- `auth.forbidden`: 403\n- `auth.forbidden_role`: 403\n- `auth.forbidden_scope`: 403\n- `auth.device_revoked`: 403\n- `not_found`: 404\n- `manifest_changed`: 409\n- `submission_generation_stale`: 409\n- `submission_version_conflict`: 409\n- `submission_already_finalized`: 409\n- `request_in_progress`: 409\n- `submission_expired`: 410\n- `payload_too_large`: 413\n- `unsupported_media_type`: 415\n- `validation_failed`: 422\n- `photo_count_out_of_range`: 422\n- `capture_context_immutable`: 422\n- `idempotency_key_reused`: 422\n- `image_hash_mismatch`: 422\n- `submission_incomplete`: 422\n- `submission_quarantined`: 422\n- `rate_limited`: 429\n- `auth.unavailable`: 503\n- `internal_error`: 500 (not in the registry; the body is only code and correlationId).\n`rate_limited` is mapped but no rate limiter exists yet.",
+            "description": "Stable error code. HTTP status of every registry code:\n- `request_malformed`: 400\n- `auth.token_missing`: 401\n- `auth.token_malformed`: 401\n- `auth.token_invalid`: 401\n- `auth.token_expired`: 401\n- `auth.session_invalid`: 401\n- `auth.forbidden`: 403\n- `auth.forbidden_role`: 403\n- `auth.forbidden_scope`: 403\n- `auth.device_revoked`: 403\n- `not_found`: 404\n- `manifest_changed`: 409\n- `submission_generation_stale`: 409\n- `submission_version_conflict`: 409\n- `submission_already_finalized`: 409\n- `request_in_progress`: 409\n- `submission_expired`: 410\n- `payload_too_large`: 413\n- `unsupported_media_type`: 415\n- `validation_failed`: 422\n- `photo_count_out_of_range`: 422\n- `capture_context_immutable`: 422\n- `idempotency_key_reused`: 422\n- `image_hash_mismatch`: 422\n- `submission_incomplete`: 422\n- `submission_quarantined`: 422\n- `rate_limited`: 429\n- `auth.unavailable`: 503\n- `storage.unavailable`: 503\n- `internal_error`: 500 (not in the registry; the body is only code and correlationId).\n`rate_limited` is mapped but no rate limiter exists yet.",
             "enum": [
               "request_malformed",
               "auth.token_missing",
@@ -135,6 +135,7 @@
               "submission_quarantined",
               "rate_limited",
               "auth.unavailable",
+              "storage.unavailable",
               "internal_error"
             ],
             "type": "string"
@@ -185,7 +186,7 @@
             "type": "boolean"
           },
           "retryAfterSeconds": {
-            "description": "Seconds, on `auth.unavailable` (also sent as the Retry-After header).",
+            "description": "Seconds, on `auth.unavailable` and `storage.unavailable` (PROVISIONAL; also sent as the Retry-After header).",
             "type": "integer"
           },
           "state": {
@@ -688,7 +689,7 @@
             "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.unavailable`.",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait (5).",
+                "description": "Seconds to wait (PROVISIONAL: 5).",
                 "schema": {
                   "type": "integer"
                 }
@@ -887,7 +888,7 @@
             "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.unavailable`.",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait (5).",
+                "description": "Seconds to wait (PROVISIONAL: 5).",
                 "schema": {
                   "type": "integer"
                 }
@@ -1088,7 +1089,7 @@
             "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.unavailable`.",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait (5).",
+                "description": "Seconds to wait (PROVISIONAL: 5).",
                 "schema": {
                   "type": "integer"
                 }
@@ -1109,7 +1110,7 @@
     },
     "/api/v1/pending-submissions/{clientId}/images/{clientImageId}": {
       "put": {
-        "description": "The request body is the raw photo bytes (streamed, never parsed). PROVISIONAL limits: `image/jpeg` only, at most 15 MiB (a larger `Content-Length` is 413 before any byte is read), content check by the leading bytes only (no decode, no EXIF handling). `Content-Type` must be exactly `image/jpeg` (no parameters) and, with `Content-Length`, must equal the declaration in the manifest; a different type or length is 422 `image_hash_mismatch` (retryable), an unsupported type is 415. The SHA-256 and the size are measured while streaming; a mismatch is 422 `image_hash_mismatch`, a failed content check quarantines the submission (422 `submission_quarantined`).\n\nThis route exists in a composition only when an object-storage port is supplied (no storage adapter is built yet).\n\nPermission (PROVISIONAL, ID-13): `capture.observation.submit`. Scope: the stored estate/division pair only (an unknown clientId is 404 and never reaches Identity).",
+        "description": "The request body is the raw photo bytes (streamed, never parsed). PROVISIONAL limits: `image/jpeg` only, at most 15 MiB (a larger `Content-Length` is 413 before any byte is read), content check by the leading bytes only (no decode, no EXIF handling). `Content-Type` must be exactly `image/jpeg` (no parameters) and, with `Content-Length`, must equal the declaration in the manifest; a different type or length is 422 `image_hash_mismatch` (retryable), an unsupported type is 415. The SHA-256 and the size are measured while streaming; a mismatch is 422 `image_hash_mismatch`, a failed content check quarantines the submission (422 `submission_quarantined`).\n\nThis route exists in a composition only when an object-storage port is supplied (no storage adapter is registered yet).\n\nStorage failures (PROPOSAL pending the Team Leader's contract confirmation): an outage, a timeout, or the service's own storage credentials being refused is 503 `storage.unavailable` with a PROVISIONAL `Retry-After` of 5 seconds; it is never an authorization failure. Retrying with the same `Idempotency-Key` can return 409 `request_in_progress` until the 120 s upload lease ends (open item 3 of B2.7).\n\nPermission (PROVISIONAL, ID-13): `capture.observation.submit`. Scope: the stored estate/division pair only (an unknown clientId is 404 and never reaches Identity).",
         "operationId": "putPendingSubmissionImage",
         "parameters": [
           {
@@ -1320,10 +1321,10 @@
                 }
               }
             },
-            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.unavailable`.",
+            "description": "Error body `{ code, correlationId, details? }`. Possible codes on this route: `auth.unavailable`, `storage.unavailable`.",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait (5).",
+                "description": "Seconds to wait (PROVISIONAL: 5).",
                 "schema": {
                   "type": "integer"
                 }

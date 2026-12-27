@@ -32,7 +32,7 @@ const EXAMPLE_SHA256 = '0'.repeat(64);
 export class ErrorDetails {
   @ApiPropertyOptional({ description: 'Only on a few codes; lowercase UUID v4.' }) clientId?: string;
   @ApiPropertyOptional({ description: 'True when a restart of an expired submission is allowed.' }) restartAllowed?: boolean;
-  @ApiPropertyOptional({ type: 'integer', description: 'Seconds, on `auth.unavailable` (also sent as the Retry-After header).' }) retryAfterSeconds?: number;
+  @ApiPropertyOptional({ type: 'integer', description: 'Seconds, on `auth.unavailable` and `storage.unavailable` (PROVISIONAL; also sent as the Retry-After header).' }) retryAfterSeconds?: number;
   @ApiPropertyOptional({ type: 'integer' }) currentGeneration?: number;
   @ApiPropertyOptional({ type: 'integer' }) currentSubmissionVersion?: number;
   @ApiPropertyOptional({ enum: SUBMISSION_STATES_DOC }) state?: string;
