@@ -43,7 +43,7 @@ export function ApiCaptureErrors(routeCodes: readonly ErrorCode[]): MethodDecora
         status,
         description: `Error body \`{ code, correlationId, details? }\`. Possible codes on this route: ${list.map((c) => `\`${c}\``).join(', ')}.`,
         type: ErrorBody,
-        ...(status === 503 ? { headers: { 'Retry-After': { description: 'Seconds to wait (5).', schema: { type: 'integer' } } } } : {}),
+        ...(status === 503 ? { headers: { 'Retry-After': { description: 'Seconds to wait (PROVISIONAL: 5).', schema: { type: 'integer' } } } } : {}),
       }),
     );
   responses.push(

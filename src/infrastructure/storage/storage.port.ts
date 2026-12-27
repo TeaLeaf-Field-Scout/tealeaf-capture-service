@@ -20,17 +20,55 @@ import type { Readable } from 'node:stream';
 export const STORAGE_PORT = Symbol('STORAGE_PORT');
 
 export type StorageErrorCode =
-  'not_found' | 'access_denied' | 'invalid_key' | 'unavailable' | 'unknown';
+  | 'not_found'
+  | 'access_denied'
+  | 'invalid_key'
+  | 'unavailable'
+  | 'unknown'
+  /** The adapter refused the input itself (for example a body that does not match the declared length). */
+  | 'invalid_request';
+
+/**
+ * Why a storage call failed, as a FIXED set of values that is safe to log (never a provider message, id or value).
+ * Used for operations only: it never reaches a client response.
+ */
+export const STORAGE_FAILURE_REASONS = [
+  'timeout',
+  'network',
+  'throttled',
+  'server',
+  'credentials',
+  'permission',
+  'bucket_missing',
+  'length_mismatch',
+] as const;
+export type StorageFailureReason = (typeof STORAGE_FAILURE_REASONS)[number];
+
+export interface StorageErrorOptions {
+  cause?: unknown;
+  /** Fixed enum value, safe to log. */
+  reason?: StorageFailureReason;
+  /**
+   * True when the request may have reached the provider, so an object may exist (or appear later) even though the
+   * call failed. A failed or timed-out PUT does NOT prove that no object exists.
+   */
+  outcomeUnknown?: boolean;
+}
 
 /** The only error type that crosses the port. Adapters map provider errors onto it. */
 export class StorageError extends Error {
+  readonly reason?: StorageFailureReason;
+  readonly outcomeUnknown: boolean;
+
   constructor(
     readonly code: StorageErrorCode,
     message: string,
-    options?: { cause?: unknown },
+    options?: StorageErrorOptions,
   ) {
-    super(message, options);
+    super(message, options?.cause === undefined ? undefined : { cause: options.cause });
     this.name = 'StorageError';
+    this.reason = options?.reason;
+    this.outcomeUnknown = options?.outcomeUnknown === true;
   }
 }
 

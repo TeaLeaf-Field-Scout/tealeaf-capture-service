@@ -1,7 +1,12 @@
+import { DEFAULT_STORE_CONFIG } from '../capture-api/persistence/store.config';
 import { DEFAULT_UPLOAD_CONFIG } from '../capture-api/upload/upload.config';
+import { createStorageClient } from '../infrastructure/storage/storage.module';
 import {
   DEFAULT_CAPTURE_UPLOAD_MAX_BYTES,
   DEFAULT_IDENTITY_JWKS_CACHE_SECONDS,
+  DEFAULT_STORAGE_PUT_DEADLINE_MS,
+  DEFAULT_STORAGE_REQUEST_TIMEOUT_MS,
+  STORAGE_PUT_DEADLINE_CAP_MS,
   validateEnvironment,
 } from './environment.variables';
 
@@ -19,7 +24,151 @@ const validStorage = {
   STORAGE_ACCESS_KEY: 'access-key-placeholder',
   STORAGE_SECRET_KEY: 'secret-key-placeholder',
   STORAGE_BUCKET: 'capture-evidence',
+  STORAGE_REGION: 'region-placeholder',
+  STORAGE_FORCE_PATH_STYLE: 'true',
+  STORAGE_HEALTH_KEY: 'system/readiness-sentinel',
 };
+
+const messageOf = (config: Record<string, unknown>): string => {
+  try {
+    validateEnvironment(config);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  return '';
+};
+
+describe('validateEnvironment: B3 storage settings (PROVISIONAL names and values)', () => {
+  const ok = { ...validBase, ...validStorage };
+  const hosted = {
+    ...ok,
+    STORAGE_ENDPOINT: 'storage.example.test',
+    STORAGE_PORT: '443',
+    STORAGE_USE_SSL: 'true',
+    STORAGE_ACCESS_KEY: 'AccessKeyForTestsOnly1',
+    STORAGE_SECRET_KEY: 'SecretKeyForTestsOnly1',
+  };
+
+  it('applies the provisional defaults and parses the new values', () => {
+    const env = validateEnvironment(ok);
+    expect(env.STORAGE_REQUEST_TIMEOUT_MS).toBe(DEFAULT_STORAGE_REQUEST_TIMEOUT_MS);
+    expect(env.STORAGE_PUT_DEADLINE_MS).toBe(DEFAULT_STORAGE_PUT_DEADLINE_MS);
+    expect(env.STORAGE_FORCE_PATH_STYLE).toBe(true);
+    expect(env.STORAGE_REGION).toBe('region-placeholder');
+    expect(env.STORAGE_HEALTH_KEY).toBe('system/readiness-sentinel');
+  });
+
+  it('the PUT deadline cap stays below the upload lease (parity with the store config)', () => {
+    expect(STORAGE_PUT_DEADLINE_CAP_MS).toBeLessThan(DEFAULT_STORE_CONFIG.leaseMs.upload);
+    expect(DEFAULT_STORAGE_PUT_DEADLINE_MS).toBeLessThanOrEqual(STORAGE_PUT_DEADLINE_CAP_MS);
+  });
+
+  it('none of the new settings is required while storage is disabled', () => {
+    expect(() => validateEnvironment(validBase)).not.toThrow();
+    expect(() => validateEnvironment({ ...validBase, STORAGE_REGION: 'NOT VALID' })).not.toThrow();
+  });
+
+  it.each(['STORAGE_REGION', 'STORAGE_FORCE_PATH_STYLE', 'STORAGE_HEALTH_KEY'])('%s has no default when enabled', (name) => {
+    const { [name]: _removed, ...without } = ok as Record<string, string>;
+    expect(messageOf(without)).toContain(name);
+  });
+
+  it.each([
+    ['STORAGE_REGION', 'US_EAST'],
+    ['STORAGE_REGION', ''],
+    ['STORAGE_FORCE_PATH_STYLE', 'yes'],
+    ['STORAGE_REQUEST_TIMEOUT_MS', '50'],
+    ['STORAGE_REQUEST_TIMEOUT_MS', '120001'],
+    ['STORAGE_REQUEST_TIMEOUT_MS', '1.5'],
+    ['STORAGE_PUT_DEADLINE_MS', '999'],
+    ['STORAGE_PUT_DEADLINE_MS', '110001'],
+    ['STORAGE_HEALTH_KEY', 'a'.repeat(64)],
+    ['STORAGE_HEALTH_KEY', 'sentinel'],
+    ['STORAGE_HEALTH_KEY', 'system/../x'],
+    ['STORAGE_HEALTH_KEY', '/system/x'],
+    ['STORAGE_HEALTH_KEY', 'system//x'],
+    ['STORAGE_HEALTH_KEY', `system/${'a'.repeat(250)}`],
+  ])('rejects %s = %p, naming only the variable', (name, value) => {
+    const message = messageOf({ ...ok, [name]: value });
+    expect(message).toContain(name);
+    if (value.length > 3) expect(message).not.toContain(value);
+  });
+
+  it('accepts the sentinel shapes under system/', () => {
+    for (const key of ['system/readiness-sentinel', 'system/health/a_b.c']) {
+      expect(validateEnvironment({ ...ok, STORAGE_HEALTH_KEY: key }).STORAGE_HEALTH_KEY).toBe(key);
+    }
+  });
+
+  it('the PUT deadline must not be shorter than the request timeout', () => {
+    const message = messageOf({ ...ok, STORAGE_REQUEST_TIMEOUT_MS: '60000', STORAGE_PUT_DEADLINE_MS: '30000' });
+    expect(message).toContain('STORAGE_PUT_DEADLINE_MS');
+  });
+
+  describe('hosted rules are keyed on the endpoint, not on NODE_ENV', () => {
+    it('a loopback endpoint may use plain http with placeholder credentials outside production', () => {
+      for (const host of ['127.0.0.1', 'localhost', '[::1]']) {
+        expect(() => validateEnvironment({ ...ok, STORAGE_ENDPOINT: host })).not.toThrow();
+      }
+    });
+    it('a non-loopback endpoint needs STORAGE_USE_SSL=true', () => {
+      expect(messageOf({ ...hosted, STORAGE_USE_SSL: 'false' })).toContain('STORAGE_USE_SSL');
+      expect(() => validateEnvironment(hosted)).not.toThrow();
+    });
+    it('production needs TLS even for a loopback endpoint', () => {
+      expect(messageOf({ ...ok, NODE_ENV: 'production' })).toContain('STORAGE_USE_SSL');
+    });
+    it('placeholder credentials are rejected on a non-loopback endpoint and in production', () => {
+      const placeholders = { STORAGE_ACCESS_KEY: 'CHANGE_ME_STORAGE_ACCESS_KEY', STORAGE_SECRET_KEY: 'secret-key-placeholder' };
+      const nonLoopback = messageOf({ ...hosted, ...placeholders });
+      expect(nonLoopback).toContain('STORAGE_ACCESS_KEY');
+      expect(nonLoopback).toContain('STORAGE_SECRET_KEY');
+      expect(nonLoopback).not.toContain('CHANGE_ME_STORAGE');
+      const production = messageOf({ ...ok, NODE_ENV: 'production', STORAGE_USE_SSL: 'true' });
+      expect(production).toContain('STORAGE_ACCESS_KEY');
+    });
+    it.each(['https://storage.example.test', 'storage.example.test/bucket', 'user@storage.example.test', 'storage example', 'host:443', '-bad.example'])(
+      'rejects the endpoint %p (a bare host only)',
+      (endpoint) => {
+        const message = messageOf({ ...hosted, STORAGE_ENDPOINT: endpoint });
+        expect(message).toContain('STORAGE_ENDPOINT');
+        expect(message).not.toContain(endpoint);
+      },
+    );
+  });
+
+  describe('TLS verification is never disabled', () => {
+    it('refuses NODE_TLS_REJECT_UNAUTHORIZED=0 only when storage is enabled', () => {
+      expect(messageOf({ ...hosted, NODE_TLS_REJECT_UNAUTHORIZED: '0' })).toContain('NODE_TLS_REJECT_UNAUTHORIZED');
+      expect(() => validateEnvironment({ ...validBase, NODE_TLS_REJECT_UNAUTHORIZED: '0' })).not.toThrow();
+      expect(() => validateEnvironment({ ...hosted, NODE_TLS_REJECT_UNAUTHORIZED: '1' })).not.toThrow();
+    });
+  });
+
+  describe('the cleanup credentials are RESERVED for the future B5 worker', () => {
+    it.each(['STORAGE_CLEANUP_ACCESS_KEY', 'STORAGE_CLEANUP_SECRET_KEY'])('startup fails naming only %s (storage enabled or not)', (name) => {
+      for (const base of [validBase, ok]) {
+        const message = messageOf({ ...base, [name]: 'cleanup-value-123' });
+        expect(message).toContain(name);
+        expect(message).not.toContain('cleanup-value-123');
+      }
+    });
+    it('names both when both are present', () => {
+      const message = messageOf({ ...validBase, STORAGE_CLEANUP_ACCESS_KEY: 'x1', STORAGE_CLEANUP_SECRET_KEY: 'y1' });
+      expect(message).toContain('STORAGE_CLEANUP_ACCESS_KEY');
+      expect(message).toContain('STORAGE_CLEANUP_SECRET_KEY');
+    });
+    it('the environment class has no property for them (the API cannot load them)', () => {
+      const instance = validateEnvironment(ok) as unknown as Record<string, unknown>;
+      expect('STORAGE_CLEANUP_ACCESS_KEY' in instance).toBe(false);
+      expect('STORAGE_CLEANUP_SECRET_KEY' in instance).toBe(false);
+    });
+  });
+
+  it('STORAGE_ENABLED=true still cannot start: the adapter is not registered', () => {
+    expect(() => createStorageClient({ get: () => true } as never)).toThrow(/STORAGE_ENABLED/);
+  });
+});
 
 describe('validateEnvironment', () => {
   it('accepts a valid configuration and converts types', () => {

@@ -14,6 +14,8 @@ import { buildErrorBody, CaptureHttpError } from './error-body';
 import { INTERNAL_ERROR_CODE, mapFrameworkError } from './map-framework-error';
 
 export const AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS = 5;
+/** PROVISIONAL. Retrying with the same Idempotency-Key can be 409 request_in_progress until the 120 s lease ends. */
+export const STORAGE_UNAVAILABLE_RETRY_AFTER_SECONDS = 5;
 
 /**
  * NOT registered yet. Registering it changes existing responses: the body shape for every
@@ -50,6 +52,9 @@ export class CaptureExceptionFilter implements ExceptionFilter {
 
     if (code === 'auth.unavailable') {
       response.setHeader('Retry-After', AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS);
+    }
+    if (code === 'storage.unavailable') {
+      response.setHeader('Retry-After', STORAGE_UNAVAILABLE_RETRY_AFTER_SECONDS);
     }
     const details =
       exception instanceof CaptureHttpError ? exception.details : undefined;

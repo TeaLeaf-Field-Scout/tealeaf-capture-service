@@ -106,7 +106,7 @@ Evidence is never attached for a lost owner: the attach runs only under lock 0 f
    not maintain it for quarantine either; the state reader uses the pending row). Confirm that is intended.
 8. An upload does not extend the pending expiry (the documents extend it only for create, replace and restart).
 9. Draft 4 describes object keys as `evidence/{clientId}/...`; the Revision 7.4 ruling (random keys, no ids) was followed.
-10. Real storage semantics (put-if-absent, signed links, product) and the B5 cleanup (including `files_delete_after` for
+10. (Storage product decided 26 Dec 2026, see `STORAGE_DECISION_RECORD.md`; the claim-first discard order is an OPEN DECISION there.) Real storage semantics (put-if-absent, signed links) and the B5 cleanup (including `files_delete_after` for
     quarantined files) are not built.
 11. A key that cannot be claimed (practically impossible with 256 random bits) is an internal failure (500); the server
     retries with a fresh key on the client's retry.

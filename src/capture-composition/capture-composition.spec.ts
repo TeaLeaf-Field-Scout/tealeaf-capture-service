@@ -1,6 +1,8 @@
 import type { ArgumentsHost } from '@nestjs/common';
 import type { Pool } from 'pg';
 import { CaptureApiExceptionFilter } from '../capture-api/pipeline/capture-api-exception.filter';
+import { classifyStoragePutFailure } from '../capture-api/storage/map-storage-failure';
+import { mapFrameworkError } from '../common/errors/map-framework-error';
 import { EvaluatorTransportError } from '../authorization/domain/evaluator.types';
 import { KeyResolutionError, type KeyResolver } from '../common/auth/key-provider';
 import { StorageError } from '../infrastructure/storage/storage.port';
@@ -62,7 +64,12 @@ describe('placeholders fail closed', () => {
 });
 
 describe('what the placeholder storage becomes at the HTTP edge', () => {
-  it('route 3 rethrows a storage error unmapped, and the Capture error filter answers it as 500 internal_error (not 503)', () => {
+  it('route 3 maps the placeholder storage failure to 503 storage.unavailable (B3 slice 2; it was a 500 before)', () => {
+    const mapped = classifyStoragePutFailure(new StorageError('unavailable', 'Object storage is not configured'), { clientImageId: 'i' });
+    expect(mapFrameworkError(mapped.thrown)).toEqual({ code: 'storage.unavailable', status: 503 });
+  });
+
+  it('a raw storage error that reaches the Capture error filter unmapped is still a 500 internal_error (not 503)', () => {
     const sent: { status?: number; body?: unknown } = {};
     const response = {
       status(s: number) {

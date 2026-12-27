@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { Logger } from '@nestjs/common';
 import { CaptureHttpError } from '../../common/errors/error-body';
 import type { PipelineRuntime } from '../capture-api.tokens';
 import type { IdempotencyService, Ownership, StoredAnswerView } from '../persistence/idempotency/idempotency.service';
@@ -13,10 +14,13 @@ import type { SubmissionKey } from '../persistence/repositories/ports';
 import type { CaptureStoreConfig } from '../persistence/store.config';
 import type { TransactionRunner } from '../persistence/transaction/transaction-runner';
 import type { UploadImageReader, UploadStore, UploadTarget } from '../persistence/upload-store';
+import { classifyStoragePutFailure } from '../storage/map-storage-failure';
 import type { ObjectStorage } from '../storage/object-storage.port';
 import { measureStream, UploadTooLargeError } from './measure-stream';
 import { failFastRefusal, mediaTypeOf, parseContentLength, refusalError } from './upload.request';
 import { contentMatchesType, type UploadConfig } from './upload.config';
+
+const logger = new Logger('UploadService');
 
 export interface UploadReply {
   status: number;
@@ -118,7 +122,10 @@ export class UploadService {
       // The client dropped the connection before the whole body arrived: a malformed request (nothing was stored).
       const code = (error as { code?: unknown } | null)?.code;
       if (code === 'ECONNRESET' || code === 'ERR_STREAM_PREMATURE_CLOSE') throw new CaptureHttpError('request_malformed');
-      throw error;
+      // A storage failure (outage, timeout, refused credentials) is 503 storage.unavailable; anything else is unchanged.
+      const failure = classifyStoragePutFailure(error, { clientImageId });
+      if (failure.reason !== undefined) logger.warn(`Storage put failed reason=${failure.reason}`);
+      throw failure.thrown;
     }
 
     // Size and SHA-256 against the declaration: a mismatch discards the bytes (422) and quarantines nothing.

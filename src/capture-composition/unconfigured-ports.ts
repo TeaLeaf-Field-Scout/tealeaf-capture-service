@@ -23,7 +23,7 @@ export class UnconfiguredEvaluator implements AuthorizationEvaluator {
   }
 }
 
-/** Route 3 stays mounted; every storage call is refused as unavailable. */
+/** Route 3 stays mounted; every storage call is refused as unavailable (route 3 answers it 503 storage.unavailable). */
 export class UnconfiguredStorage implements ObjectStorage {
   putObject(): Promise<never> {
     return Promise.reject(new StorageError('unavailable', 'Object storage is not configured'));

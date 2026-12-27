@@ -13,6 +13,7 @@ import {
   type SubmissionKey,
 } from '../../src/capture-api/persistence';
 import { CAPTURE_OBJECT_STORAGE } from '../../src/capture-api/storage/object-storage.port';
+import { StorageError } from '../../src/infrastructure/storage/storage.port';
 import { createCaptureTestApp, type CaptureTestApp } from '../support/capture-api/test-module';
 import { SyntheticObjectStorage } from '../support/capture-api/synthetic-object-storage';
 import { TEST_DB, SYNTHETIC_RESOURCE, applyMigrations, newOwner, openPool, requireEnv, seedFinalized } from './support/capture-db';
@@ -358,6 +359,19 @@ suite('Capture B2.7 route 3: image upload (capture_test_db)', () => {
       expect(storage.size).toBe(0);
       expect(await claimsOf(runtime, keyOf(clientId))).toHaveLength(0);
       expect((await imagesOf(runtime, keyOf(clientId)))[0]).toMatchObject({ status: 'declared', object_key: null });
+    });
+
+    // UNVERIFIED: written for B3 slice 2 and NOT run by its author (integration tests need Docker). The owner runs it.
+    it('a storage outage is 503 storage.unavailable with Retry-After, nothing is attached, and the answer is not stored (B3 slice 2)', async () => {
+      const { clientId, image, bytes } = await createSubmission();
+      storage.putObject = () => Promise.reject(new StorageError('unavailable', 'Storage unavailable', { reason: 'network', outcomeUnknown: true }));
+      const key = randomUUID();
+      const res = await upload(clientId, image.clientImageId, bytes, { key }).set('X-Correlation-Id', 'storage-0001-corr');
+      expect(res.status).toBe(503);
+      expect(res.body).toEqual({ code: 'storage.unavailable', correlationId: 'storage-0001-corr' });
+      expect(res.headers['retry-after']).toBe('5');
+      expect((await imagesOf(runtime, keyOf(clientId)))[0]).toMatchObject({ status: 'declared', object_key: null });
+      expect(await entryOf(key)).not.toMatchObject({ status: 'completed' });
     });
 
     it('a failed content check quarantines (test 4): 422 submission_quarantined; image rejected, state quarantined, deletion claim, quarantine record 30/90 days; the file is kept apart; nothing stored under the key', async () => {
