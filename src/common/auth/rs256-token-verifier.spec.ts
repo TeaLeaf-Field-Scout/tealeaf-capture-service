@@ -6,11 +6,8 @@ import {
 } from 'node:crypto';
 import { buildErrorBody, CaptureHttpError } from '../errors/error-body';
 import { extractBearerToken } from './bearer-token';
-import {
-  InMemoryKeyResolver,
-  KeyResolutionError,
-  type KeyResolver,
-} from './key-provider';
+import { InMemoryKeyResolver } from '../../../test/support/capture-api/in-memory-key-resolver';
+import { KeyResolutionError, type KeyResolver } from './key-provider';
 import {
   Rs256TokenVerifier,
   type Rs256TokenVerifierConfig,

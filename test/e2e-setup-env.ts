@@ -10,3 +10,9 @@ process.env.PORT = '3999';
 process.env.DATABASE_URL =
   'postgresql://placeholder:placeholder@127.0.0.1:1/placeholder';
 process.env.STORAGE_ENABLED = 'false';
+// The Capture API composition is off unless a spec turns it on (see test/capture-composition/enable-capture-env.ts).
+process.env.CAPTURE_API_ENABLED = 'false';
+delete process.env.IDENTITY_TOKEN_ISSUER;
+delete process.env.IDENTITY_TOKEN_AUDIENCE;
+delete process.env.IDENTITY_JWKS_URL;
+delete process.env.IDENTITY_EVALUATOR_URL;
