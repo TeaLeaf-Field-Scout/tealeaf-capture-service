@@ -57,7 +57,7 @@ Integration tests run only when `RUN_INTEGRATION_TESTS=true`; the npm script set
 
 - Liveness: `GET http://localhost:3002/api/v1/health/live` returns 200 `{"status":"ok"}` and checks nothing else.
 - Readiness: `GET http://localhost:3002/api/v1/health/ready` returns 200 or 503 with per-dependency status only (`database`: ok/down, `storage`: ok/down/disabled). `storage` is `disabled` while `STORAGE_ENABLED=false` and does not fail readiness. Each check has a 2 s timeout. No hostnames, connection strings or driver errors are returned.
-- Swagger: `http://localhost:3002/api/docs` (outside the `api/v1` prefix)
+- Swagger: `http://localhost:3002/api/docs` (outside the `api/v1` prefix; health routes only). It is on in development and test and off when `NODE_ENV=production`; `SWAGGER_ENABLED=true` or `false` overrides that. When off, `/api/docs` and `/api/docs-json` answer 404.
 - Starter route: `GET http://localhost:3002/api/v1` returns `Hello World!`
 
 ## Roles and privileges
